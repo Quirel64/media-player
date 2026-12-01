@@ -4,6 +4,7 @@ import type { Track } from '../../lib/types'
 import { PlayingIndicator } from '../ui/PlayingIndicator'
 import { HoldRing } from '../ui/HoldRing'
 import { useHoldToDrag, unblockTouchScroll } from '../ui/useHoldToDrag'
+import { TrackContextMenu } from '../ui/TrackContextMenu'
 import { useScrollSlotSync } from '../ui/useScrollSlotSync'
 import { orderByIds } from '../../lib/queue'
 import { addLog } from '../../lib/logger'
@@ -72,7 +73,7 @@ function formatSize(bytes: number): string {
 // Draggable row in the single always-mounted Reorder tree: grip-only dragging
 // (dragListener={false}) so scroll works everywhere else; row holds start on
 // the same live controls. select-none stops iOS text selection mid-drag.
-function DragTrackRow({ track, index, isCurrent, currentIsSource, selectMode, isSelected, onToggleSelect, showGrip, holdToOrder, dropStampRef, onPlay, onCommitMove, onDragBegin, disableHold }: {
+function DragTrackRow({ track, index, isCurrent, currentIsSource, selectMode, isSelected, onToggleSelect, showGrip, holdToOrder, dropStampRef, onPlay, onCommitMove, onDragBegin, disableHold, onOpenMenu, onCloseMenu }: {
   track: Track
   index: number
   isCurrent: boolean
@@ -88,6 +89,10 @@ function DragTrackRow({ track, index, isCurrent, currentIsSource, selectMode, is
   // When true, hold-to-drag is completely disabled (no hold ring, no pointer
   // handlers). Used where dragging should never happen (e.g. AddTracksSheet).
   disableHold?: boolean
+  // Long-press opens this row's context menu. Keeping the finger down and
+  // dragging past the threshold closes it and enters order-mode drag instead.
+  onOpenMenu?: () => void
+  onCloseMenu?: () => void
   // Stamp of the last drop commit: clicks inside it are the release itself.
   dropStampRef: React.RefObject<number>
   onPlay: () => void
@@ -95,15 +100,19 @@ function DragTrackRow({ track, index, isCurrent, currentIsSource, selectMode, is
   onDragBegin: (id: string) => void
 }) {
   const controls = useDragControls()
-  // Long-press anywhere on the row also grabs it (same controls as the grip).
-  // touch-action flips to none only while held: the flip lands while the finger
-  // is still stationary, so the first move belongs to the drag, not the scroller.
+  // Long-press anywhere on the row opens the menu; the same held press can
+  // still become a drag, so "grab anywhere" stays available (grips are not
+  // required). touch-action flips to none while held: the flip lands while the
+  // finger is still stationary, so the first move belongs to the gesture, not
+  // the scroller.
   const hold = disableHold
     ? { onPointerDown: undefined, onPointerMove: undefined, onPointerUp: undefined, onPointerCancel: undefined, holdArmed: false, dragging: false }
     : useHoldToDrag({
         shouldStart: () => !selectMode && !!holdToOrder,
         onStarting: () => holdToOrder?.(),
+        onHoldFire: !selectMode ? onOpenMenu : undefined,
         onFire: (e) => {
+          onCloseMenu?.()
           try {
             controls.start(e)
             // TEMP-TELEMETRY (hold-drag diagnosis — remove once green)
@@ -137,6 +146,12 @@ function DragTrackRow({ track, index, isCurrent, currentIsSource, selectMode, is
         if (selectMode) onToggleSelect()
         else onPlay()
       }}
+      {...(onOpenMenu && {
+        onContextMenu: (e: React.MouseEvent) => {
+          e.preventDefault()
+          onOpenMenu()
+        },
+      })}
       {...(hold.onPointerDown && {
         onPointerDown: hold.onPointerDown,
         onPointerMove: hold.onPointerMove,
@@ -237,6 +252,13 @@ export function TrackList({ tracks, currentTrackIndex, onSelectTrack, onPickFold
       setSelectedIds(new Set())
     }
   }, [selectClearTrigger])
+
+  // Per-track context menu (long-press). Lives here, not per row, so only one
+  // sheet exists no matter how long the list is.
+  const [menuTrack, setMenuTrack] = useState<Track | null>(null)
+  useEffect(() => {
+    if (menuTrack && !tracks.some((t) => t.id === menuTrack.id)) setMenuTrack(null)
+  }, [tracks, menuTrack])
 
   // Single always-mounted Reorder tree: live order during drags, one
   // full-order commit at drop (orderByIds). Remount key covers track, select,
@@ -496,6 +518,8 @@ export function TrackList({ tracks, currentTrackIndex, onSelectTrack, onPickFold
                   draggedIdRef.current = id
                   setDragActive(true)
                 }}
+                onOpenMenu={selectMode ? undefined : () => setMenuTrack(track)}
+                onCloseMenu={() => setMenuTrack(null)}
               />
             ))}
           </AnimatePresence>
@@ -544,6 +568,8 @@ export function TrackList({ tracks, currentTrackIndex, onSelectTrack, onPickFold
           </motion.div>
         )}
       </AnimatePresence>
+
+      <TrackContextMenu track={menuTrack} onClose={() => setMenuTrack(null)} />
     </div>
   )
 }

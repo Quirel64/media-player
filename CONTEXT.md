@@ -229,30 +229,44 @@ All core functionality verified on iOS 26.2 PWA + Windows:
 
 **Remaining minor issue**: Safari documents and data grows ~1MB per app refresh (service worker cache / Safari cache). This is unrelated to our app's storage and is normal Safari behavior.
 
-## Planned Features
-1. **Skip mode toggle**: Switch between ±10s skip buttons and prev/next track buttons on lock screen. Test app has working implementation — simple `setMode()` toggle between `skip10` and `prevnext`. To integrate into main app settings or as a one-button cycle.
-*done*
-2. **Playlist feature** — *DONE 2026-09-15, extended 2026-10-01/02* ✓ (see `## Playlist Follow-ups`)
-   *base done 2026-09-15*: `PlaylistItem {id, trackId, order, addedAt}` dupes allowed, `Playlist {items}` is ordered refs, `TRACKS_STORE` single source, `OPFS` once, `DB_VERSION 4` migrates legacy `tracks[]` → `items[]` (`src/lib/types.ts:15`, `src/lib/idb.ts:4`). `usePlaylists.ts` create/add/play, `PlaylistsView` `src/components/playlist/PlaylistsView.tsx` + `AddToPlaylistSheet`, `Library` Select → Add to playlist (clears + jumps to Playlists) and Playlists `+ Create` / `Play` per `items` order. Library stays `createdAt` for now.
-   *extended 2026-10-02*: reverse picker `AddTracksSheet` (+ Tracks button inside playlist → library search + forced select → append); `handleAddTracksToPlaylist` live-appends the sounding queue (position/shuffle kept) for BOTH add directions; video re-attach guarded to real track changes (`queueVideoKeyRef`, fixes black video after live-append).
-3. **low prio brother complaints**: addding a value system that influences the fisher yates algorythm based on values given by the user so that a certain track has a higher or lower chance of appearing when using the shuffle.
-4. **low prio complaints2**: adding a stack feature where the user can add a track to a stack on top or below a queue which would play first over the current playlist preferably inside of a playlist so you can isolate each stack.
-5. adding a manual grouping feature where users can sort their own tracks in cases where auto grouping misses some tracks.
-6. **low prio brother complaints3**: being able to set a sound value to each track which is that a certain track plays at a certain volume.
-7. giving the app a better visual makeover with animations, startup screen and menu's including clarity for ease of use. a couple targeted ideas based on the feedback given by other users include: 
-   1. making the UI more user friendly. feedback includes that the video takes up too much of the screen and the button for hiding the video is too small. (users idea was to add a more targeted video mode and have the video be able to be hidden more easily by adding a gesture like swiping up or adding a arrow at the bottom of the video or header.)
-   2. handlers that change on the lock screen should also be reflected inside of the app. (should still be discussed what would be best and where.)
-   3. hotbar is too small for users. testers had trouble going to each tab. one user wanted to be able to swipe to the side and switch tabs that way. safari does cause a bit of friction here because swiping at the edges of the screen triggers going back or forward in a action. (still has to be tested in the pwa.)
-   4. pressing the search bar makes the screen zoom in and you have to manually zoom out once you are done searching. changing to not causing the zoom in should fix it.
-   5. buttons for switching between the queue mode and group mode and adding files on the library tab is too small causing users to miss tapping it. 
-   6. dragging and dropping to reorder a playlist or library works but tester noticeed an inconsistency. when activation order mode he could still drag and drop tracks as well as using the grips to drag. honestly a small thing that has its ups and downs and i might inquire more about what the tester would have in mind and decide after that.
+## Planned Features (TODO)
 
-8. adding fullscreen mode to the video which would work for when you tilt the phone horizonatally for example or just a button that gives fullscreen.
-9. making the group play in the groups order instead of the queue. (once playlists are implemented.)
-10. allowing users to modify the order of the queue in a playlist or in the library queue mode.
-(playlist order can be adjusted and saved but pernament library queue adjustments is not complete yet.)
-11. adding a delete playlist button while there are no tracks in the playlist. (currently delete playlist only appears when there is at least one track in the playlist.)
-12. remove delete from +tracks inside of a playlist as it is for adding tracks not deleting them.
+### Track-level actions (context menu)
+- [ ] **Edit track metadata** — rename title/artist/album for files whose tags are missing or wrong (`name`, `artist`, `album` on `Track`; `fileName` stays as the blob key). Also the prerequisite for lyrics matching.
+- [ ] **Per-track volume** — per-track volume multiplier applied at load (`el.volume = global × track`). `trackVolumes` already exists in `PlayerState`.
+- [ ] **Shuffle weight** — per-track weight that biases the Fisher-Yates pick (higher = more likely, lower = less likely). Store on `Track`.
+- [ ] **Lyrics** — auto-fetch lyrics (e.g. LRCLIB) and optionally translate. Needs correct metadata first (see Edit track metadata).
+
+### Library / grouping
+- [ ] **Manual group override** — pin a track to a custom group when auto-grouping misses it (per-track `groupOverride`, reuses the existing Groups view). Do **not** build a full separate grouping system — it overlaps with playlists.
+- [ ] **Group play in group order** — play a group's members in group order rather than queue order (depends on grouping).
+
+### Playback / queue
+- [ ] **Stack / play-next** — re-scope to a lightweight *ephemeral* "play next" rather than a full per-playlist stack subsystem (append/reorder already covers most of it). Deferred until re-scoped.
+- [ ] **Permanent library queue order** — playlist order is adjustable and saved; library session reorder exists, but a permanent custom library order still needs work.
+
+### Video / visual
+- [ ] **Video fullscreen** — tilt-to-fullscreen and/or a button. Architecture-sensitive (the video is a paused, seek-framed mask; prefer a CSS "theater mode" over native fullscreen).
+- [ ] **Visual makeover** — animations, startup screen, menu clarity, larger tap targets. Deferred until the feature set is stable. Targeted feedback to fold in:
+   1. Video takes too much space and the hide-video button was too small — consider a more targeted video mode / a swipe or arrow to hide.
+   2. Lock-screen handler changes should also be reflected in-app (design TBD).
+   3. Bottom hotbar is too small / hard to tap; one user wanted swipe-to-switch tabs (edge swipes conflict with Safari back/forward — test in PWA).
+   4. ~~Search-bar focus zooms the page~~ (fixed: 16px input font-size).
+   5. Queue/Group toggles and add-file buttons are easy to miss — enlarge tap targets.
+   6. Drag inconsistency: in Order mode you can drag via hold *and* grips — decide which to keep.
+
+### In progress
+- [ ] **Track context menu** — long-press a track → bottom sheet (Edit track info / Track volume / Shuffle weight). **Gesture + sheet done this round**: 600ms hold opens it; keeping the finger down and moving >16px dismisses it and starts the existing reorder drag from that point (grip not required, works in library + playlist queue rows, right-click on desktop). Menu items are preview-only (toast) until the actions land next round.
+
+## Completed Features (DONE)
+- [x] **Skip-mode toggle** — switch ±10s vs prev/next lock-screen buttons.
+- [x] **Playlists** — create/add/remove/reorder, duplicates allowed, thumbnails, Tracks/Queue/Edit modes, + Tracks picker (see `## Playlist feature — COMPLETE 2026-09-15` and `## Playlist Follow-ups`).
+- [x] **Playlist ordering** — drag to reorder a playlist; order persists.
+- [x] **Delete empty playlist** — Edit works at 0 tracks; Delete playlist lives in the edit action bar.
+- [x] **Remove Delete in + Tracks** — the add sheet no longer offers track deletion.
+- [x] **Library order persistence** — custom library order saved in IndexedDB (`libraryOrder`) and restored on boot.
+- [x] **iOS input zoom** — inputs use 16px so focusing search/name no longer zooms.
+- [x] **PWA status-bar blur** — switched to an opaque status bar (`black`) to sidestep WebKit #313800.
 
 ## Cleanup Phases — DONE 2026-09-27 (C, 1a/1b/1c, 3; Phase 4 struck off)
 Verified on iPhone 12 (Safari-web + standalone PWA, separate IDB stores) + Windows laptop:

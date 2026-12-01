@@ -13,6 +13,7 @@ import { HoldRing } from '../ui/HoldRing'
 // TEMP-TELEMETRY (scroll-drift diagnosis — remove with the onDrag hooks)
 import { telemetryDragSample } from '../../lib/dragTelemetry'
 import { useHoldToDrag, unblockTouchScroll } from '../ui/useHoldToDrag'
+import { TrackContextMenu } from '../ui/TrackContextMenu'
 import { useScrollSlotSync } from '../ui/useScrollSlotSync'
 import { AddTracksSheet } from './AddTracksSheet'
 
@@ -33,7 +34,7 @@ interface Props {
 // Hold-and-drag queue row in the single always-mounted Reorder tree: grip-only
 // dragging (dragListener={false}) so scroll works everywhere else; row holds
 // start on the same live controls. select-none stops iOS text selection.
-function DragPlaylistRow({ itemId, track, position, isPlaying, editMode, isSelected, onToggleSelect, showGrip, onHoldToOrder, dropStampRef, onPlay, onCommitMove, onDragBegin, disableHold }: {
+function DragPlaylistRow({ itemId, track, position, isPlaying, editMode, isSelected, onToggleSelect, showGrip, onHoldToOrder, dropStampRef, onPlay, onCommitMove, onDragBegin, disableHold, onOpenMenu, onCloseMenu }: {
   itemId: string
   track: Track
   position: number
@@ -46,6 +47,8 @@ function DragPlaylistRow({ itemId, track, position, isPlaying, editMode, isSelec
   // When true, hold-to-drag is completely disabled (no hold ring, no pointer
   // handlers). Used in edit mode where dragging should never happen.
   disableHold?: boolean
+  onOpenMenu?: () => void
+  onCloseMenu?: () => void
   dropStampRef: React.RefObject<number>
   onPlay: () => void
   onCommitMove: () => void
@@ -57,7 +60,9 @@ function DragPlaylistRow({ itemId, track, position, isPlaying, editMode, isSelec
     : useHoldToDrag({
         shouldStart: () => !editMode && !!onHoldToOrder,
         onStarting: () => onHoldToOrder?.(),
+        onHoldFire: !editMode ? onOpenMenu : undefined,
         onFire: (e) => {
+          onCloseMenu?.()
           try {
             controls.start(e)
             // TEMP-TELEMETRY (hold-drag diagnosis — remove once green)
@@ -89,6 +94,12 @@ function DragPlaylistRow({ itemId, track, position, isPlaying, editMode, isSelec
         if (editMode) onToggleSelect()
         else onPlay()
       }}
+      {...(onOpenMenu && {
+        onContextMenu: (e: React.MouseEvent) => {
+          e.preventDefault()
+          onOpenMenu()
+        },
+      })}
       {...(hold.onPointerDown && {
         onPointerDown: hold.onPointerDown,
         onPointerMove: hold.onPointerMove,
@@ -143,6 +154,8 @@ export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist
   const [thumbs, setThumbs] = useState<Record<string, string>>(() => getCachedThumbnails())
   const [trackFileNameById, setTrackFileNameById] = useState<Record<string, string>>({})
   const [probeTick, setProbeTick] = useState(0)
+  // Queue-row long-press menu (track-level actions; one sheet at a time).
+  const [menuTrack, setMenuTrack] = useState<Track | null>(null)
 
   const active = activeId ? playlists.find(p => p.id === activeId) ?? null : null
 
@@ -339,11 +352,15 @@ export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist
   }
 
   // Row-level hold entry (no delegation — every row owns its controls).
+  // Defined in Order mode too: the menu is the hold's first stop, and the
+  // continued drag must still be able to take over without a grip.
   const holdToOrder =
-    !orderMode && !editMode && onReorderItems
+    !editMode && onReorderItems
       ? () => {
-          setGripsVisible(false)
-          setOrderMode(true)
+          if (!orderMode) {
+            setGripsVisible(false)
+            setOrderMode(true)
+          }
         }
       : undefined
 
@@ -449,6 +466,8 @@ export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist
                           draggedIdRef.current = id
                           setDragActive(true)
                         }}
+                        onOpenMenu={editMode ? undefined : () => setMenuTrack(t)}
+                        onCloseMenu={() => setMenuTrack(null)}
                       />
                     )
                   })}
@@ -520,6 +539,7 @@ export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist
             onAdd={async (tracks) => { await onAddTracksToPlaylist(active.id, tracks) }}
           />
         )}
+        <TrackContextMenu track={menuTrack} onClose={() => setMenuTrack(null)} />
       </div>
     )
   }
