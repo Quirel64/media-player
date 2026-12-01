@@ -22,9 +22,11 @@ interface Props {
   currentTrackId?: string | null
   // Gapless session reorder plumbing from the engine (App passes through).
   onReorderQueue?: (newQueue: Track[], newIndex: number) => void
+  // Metadata / shuffle-weight edits from the row menu.
+  onUpdateTrack?: (trackId: string, patch: Partial<Track>) => Promise<void> | void
 }
 
-export function LibraryView({ tracks, onSelectTrack, onPickFolder, onPickFiles, onRemoveTracks, onAddToPlaylist, libraryMembership = true, currentTrackId = null, onReorderQueue }: Props) {
+export function LibraryView({ tracks, onSelectTrack, onPickFolder, onPickFiles, onRemoveTracks, onAddToPlaylist, libraryMembership = true, currentTrackId = null, onReorderQueue, onUpdateTrack }: Props) {
   const [mode, setMode] = useState<'groups' | 'queue'>('groups')
   const [search, setSearch] = useState('')
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null)
@@ -195,7 +197,7 @@ export function LibraryView({ tracks, onSelectTrack, onPickFolder, onPickFiles, 
   }
 
   if (tracks.length === 0) {
-    return <TrackList tracks={tracks} currentTrackIndex={-1} onSelectTrack={(i) => onSelectTrack(i, tracks)} onPickFolder={onPickFolder} onPickFiles={onPickFiles} onRemoveTracks={onRemoveTracks} onAddToPlaylist={onAddToPlaylist} />
+    return <TrackList tracks={tracks} currentTrackIndex={-1} onSelectTrack={(i) => onSelectTrack(i, tracks)} onPickFolder={onPickFolder} onPickFiles={onPickFiles} onRemoveTracks={onRemoveTracks} onAddToPlaylist={onAddToPlaylist} onUpdateTrack={onUpdateTrack} />
   }
 
   // Group detail view — thumbnail grid like the loose cards (per S3 decision):
@@ -338,7 +340,7 @@ export function LibraryView({ tracks, onSelectTrack, onPickFolder, onPickFiles, 
 
       {mode === 'queue' ? (
         <div className="flex-1 overflow-hidden">
-          <TrackList tracks={orderedTracks} currentTrackIndex={queueRowIdx} onSelectTrack={handleSelectQueueRow} onPickFolder={onPickFolder} onPickFiles={onPickFiles} onRemoveTracks={onRemoveTracks} onAddToPlaylist={onAddToPlaylist} hideHeader externalSelectMode={selectMode} onExternalSelectModeChange={(v) => { setSelectMode(v); if (!v) setSelectAllOn(false) }} selectAllTrigger={queueSelectAllTrigger} selectClearTrigger={queueSelectClearTrigger} externalSelectedIds={selectedTrackIds} onSelectedIdsChange={setSelectedTrackIds} reorderMode={orderMode} onReorderCommit={commitQueueOrder} onHoldToOrder={holdToOrder} showGrips={gripsVisible} onDropEnd={() => { if (!gripsVisible) { setOrderMode(false); setGripsVisible(true) } }} onReleaseWithoutDrop={() => { if (!gripsVisible) { setOrderMode(false); setGripsVisible(true) } }} currentIsSource={!libraryMembership} />
+          <TrackList tracks={orderedTracks} currentTrackIndex={queueRowIdx} onSelectTrack={handleSelectQueueRow} onPickFolder={onPickFolder} onPickFiles={onPickFiles} onRemoveTracks={onRemoveTracks} onAddToPlaylist={onAddToPlaylist} hideHeader externalSelectMode={selectMode} onExternalSelectModeChange={(v) => { setSelectMode(v); if (!v) setSelectAllOn(false) }} selectAllTrigger={queueSelectAllTrigger} selectClearTrigger={queueSelectClearTrigger} externalSelectedIds={selectedTrackIds} onSelectedIdsChange={setSelectedTrackIds} reorderMode={orderMode} onReorderCommit={commitQueueOrder} onHoldToOrder={holdToOrder} showGrips={gripsVisible} onDropEnd={() => { if (!gripsVisible) { setOrderMode(false); setGripsVisible(true) } }} onReleaseWithoutDrop={() => { if (!gripsVisible) { setOrderMode(false); setGripsVisible(true) } }} currentIsSource={!libraryMembership} onUpdateTrack={onUpdateTrack} />
         </div>
       ) : (
         <div className="flex-1 overflow-y-auto p-3">

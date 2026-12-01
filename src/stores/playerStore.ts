@@ -1,6 +1,23 @@
 import { create } from 'zustand'
 import type { Track, RepeatMode, LockScreenMode } from '../lib/types'
-import { fisherYatesShuffle } from '../lib/shuffle'
+import { weightedShuffle } from '../lib/shuffle'
+
+// One place that turns the queue + per-track weights into a shuffle order.
+// Passing a start index pins that occurrence to the front (a fresh cycle from
+// the tapped track); -1 means a plain weighted cycle for repeat-all.
+function buildShuffleOrder(queue: Track[], startIndex: number): number[] {
+  if (queue.length === 0) return []
+  const indices = Array.from({ length: queue.length }, (_, i) => i)
+  const shuffled = weightedShuffle(indices, (i) => queue[i]?.shuffleWeight ?? 1)
+  if (startIndex >= 0) {
+    const pos = shuffled.indexOf(startIndex)
+    if (pos > 0) {
+      shuffled.splice(pos, 1)
+      shuffled.unshift(startIndex)
+    }
+  }
+  return shuffled
+}
 
 interface PlayerStore {
   isPlaying: boolean
@@ -29,6 +46,7 @@ interface PlayerStore {
   setQueue: (tracks: Track[]) => void
   setOriginalOrder: (tracks: Track[]) => void
   setTrackVolume: (trackId: string, volume: number) => void
+  setTrackVolumes: (volumes: Record<string, number>) => void
   setShuffleOrder: (order: number[]) => void
   syncShuffleToQueue: (startIndex: number) => void
   getNextTrackIndex: () => number | null
@@ -64,16 +82,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   toggleShuffle: () => {
     const { shuffleOn, queue, currentTrackIndex } = get()
     if (!shuffleOn) {
-      // Turning shuffle ON: generate a Fisher-Yates shuffled order
-      const indices = Array.from({ length: queue.length }, (_, i) => i)
-      const shuffled = fisherYatesShuffle(indices)
-      // Move current track to front of shuffled order
-      const currentPos = shuffled.indexOf(currentTrackIndex)
-      if (currentPos > 0) {
-        shuffled.splice(currentPos, 1)
-        shuffled.unshift(currentTrackIndex)
-      }
-      set({ shuffleOn: true, shuffleOrder: shuffled })
+      // Turning shuffle ON: weighted order, current track pinned to the front.
+      set({ shuffleOn: true, shuffleOrder: buildShuffleOrder(queue, currentTrackIndex) })
     } else {
       // Turning shuffle OFF: restore original order
       set({ shuffleOn: false, shuffleOrder: [] })
@@ -93,14 +103,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     }
     if (queue.length === 0) { set({ shuffleOrder: [] }); return }
     const start = Math.max(0, Math.min(startIndex, queue.length - 1))
-    const indices = Array.from({ length: queue.length }, (_, i) => i)
-    const shuffled = fisherYatesShuffle(indices)
-    const pos = shuffled.indexOf(start)
-    if (pos > 0) {
-      shuffled.splice(pos, 1)
-      shuffled.unshift(start)
-    }
-    set({ shuffleOrder: shuffled })
+    set({ shuffleOrder: buildShuffleOrder(queue, start) })
   },
 
   cycleRepeat: () =>
@@ -110,8 +113,15 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
   setQueue: (tracks) => set({ queue: tracks }),
   setOriginalOrder: (tracks) => set({ originalOrder: tracks }),
-  setTrackVolume: (trackId, volume) =>
-    set((s) => ({ trackVolumes: { ...s.trackVolumes, [trackId]: volume } })),
+  setTrackVolume: (trackId, volume) => set((s) => {
+    const next = { ...s.trackVolumes }
+    const clamped = Math.max(0, Math.min(1, volume))
+    // 100% is the default — keep the persisted map small by dropping no-ops.
+    if (Math.abs(clamped - 1) < 0.0005) delete next[trackId]
+    else next[trackId] = clamped
+    return { trackVolumes: next }
+  }),
+  setTrackVolumes: (volumes) => set({ trackVolumes: volumes }),
 
   getNextTrackIndex: () => {
     const { shuffleOn, shuffleOrder, currentTrackIndex, queue, repeatMode } = get()
@@ -126,9 +136,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       }
       // End of shuffle list
       if (repeatMode === 'all') {
-        // Reshuffle and start over
-        const indices = Array.from({ length: queue.length }, (_, i) => i)
-        const newShuffled = fisherYatesShuffle(indices)
+        // Reshuffle (weighted) and start over
+        const newShuffled = buildShuffleOrder(queue, -1)
         set({ shuffleOrder: newShuffled })
         return newShuffled[0]
       }

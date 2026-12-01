@@ -5,6 +5,7 @@ import { groupTracks, describeGroups } from '../../lib/group'
 import { getStorageEstimate, getTruthfulStorageReport } from '../../lib/idb'
 import { getProbeDuringPlayback, setProbeDuringPlayback, clearThumbnailFailureMarks } from '../../lib/thumbnail'
 import { isVideoPausedMode, setVideoPausedMode, isLockResilientToggle, setLockResilientToggle, isLockReviveOnHidden, setLockReviveOnHidden, isVideoDelayedStart, setVideoDelayedStart, getLockReviveDelay, setLockReviveDelay, isMinimalHandlers, setMinimalHandlers, isEchoAwareToggle, setEchoAwareToggle, isLockWarmCycle, setLockWarmCycle, getWarmCycleDelay, setWarmCycleDelay } from '../../lib/mediaFlags'
+import { getMenuStyle, setMenuStyle, type MenuStyle } from '../../lib/menuStyle'
 
 export function EventLog() {
   const [entries, setEntries] = useState<string[]>(() => getLogs())
@@ -19,6 +20,7 @@ export function EventLog() {
   const [echoAware, setEchoAware] = useState(() => isEchoAwareToggle())
   const [warmCycle, setWarmCycle] = useState(() => isLockWarmCycle())
   const [warmDelay, setWarmDelay] = useState(() => getWarmCycleDelay())
+  const [menuStyle, setMenuStyleState] = useState<MenuStyle>(() => getMenuStyle())
 
   useEffect(() => subscribeLogs(setEntries), [])
 
@@ -95,6 +97,15 @@ export function EventLog() {
     void clearThumbnailFailureMarks()
   }
 
+  // Compare the two track-menu layouts on one device: Auto follows the input,
+  // Popover/Sheet force one everywhere. The menu reads this at open time.
+  const cycleMenuStyle = () => {
+    const next: MenuStyle = menuStyle === 'auto' ? 'popover' : menuStyle === 'popover' ? 'sheet' : 'auto'
+    setMenuStyleState(next)
+    setMenuStyle(next)
+    addLog(`context menu style → ${next}${next === 'auto' ? ' (touch=sheet, mouse=popover)' : ` (forced ${next})`}`)
+  }
+
   const runGroupPreview = () => {
     if (queue.length === 0) { addLog('group preview: queue empty'); return }
     const res = groupTracks(queue, { minGroupSize: 2 })
@@ -131,6 +142,13 @@ export function EventLog() {
       <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
         <h3 className="text-sm font-semibold text-white">Event Log</h3>
         <div className="flex flex-wrap justify-end gap-2">
+          <button
+            onClick={cycleMenuStyle}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium ${menuStyle !== 'auto' ? 'bg-indigo-600 text-white hover:bg-indigo-500' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
+            title="Track context menu layout. Auto: touch/pen = bottom sheet, mouse = cursor popover. Cycle to force Popover or Sheet on every device so the two can be compared. Also settable with ?menu=popover or ?menu=sheet."
+          >
+            Menu: {menuStyle === 'auto' ? 'Auto' : menuStyle === 'popover' ? 'Popover' : 'Sheet'}
+          </button>
           <button
             onClick={toggleProbePlay}
             className={`rounded-md px-2.5 py-1 text-xs font-medium ${probePlay ? 'bg-emerald-600 text-white hover:bg-emerald-500' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}

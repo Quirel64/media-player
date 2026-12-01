@@ -9,7 +9,7 @@ import { useAudioEngine } from './hooks/useAudioEngine'
 import { useMediaSession } from './hooks/useMediaSession'
 import { useFolderPicker } from './hooks/useFolderPicker'
 import { usePlayerStore } from './stores/playerStore'
-import { getSetting, saveSetting, saveTracks, getAllTracks, getPlaylist, savePlaylist } from './lib/idb'
+import { getSetting, saveSetting, saveTrack, saveTracks, getTrack, getAllTracks, getPlaylist, savePlaylist } from './lib/idb'
 import { queueKey, toQueueItem, isLibraryQueue, findQueueIndexByKey, hasSameTracks, orderByIds } from './lib/queue'
 import { addLog } from './lib/logger'
 import { isVideoPausedMode, isLockResilientToggle, isLockReviveOnHidden, isVideoDelayedStart, getLockReviveDelay, isMinimalHandlers, isEchoAwareToggle, isLockWarmCycle, getWarmCycleDelay } from './lib/mediaFlags'
@@ -73,6 +73,18 @@ export default function App() {
       if (savedMode === 'skip10' || savedMode === 'prevnext') {
         usePlayerStore.getState().setLockScreenMode(savedMode)
       }
+      // Per-track volume map (track id → multiplier). Loaded before `ready` so
+      // the persistence effect's first write already has the saved values.
+      const savedVolumes = await getSetting('trackVolumes')
+      if (savedVolumes && typeof savedVolumes === 'object') {
+        const volumes: Record<string, number> = {}
+        for (const [id, value] of Object.entries(savedVolumes as Record<string, unknown>)) {
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            volumes[id] = Math.max(0, Math.min(1, value))
+          }
+        }
+        usePlayerStore.getState().setTrackVolumes(volumes)
+      }
       // Phase 1b reconcile inside loadSavedTracks purges duds/orphans and repairs
       // the library copy — no App-side dud filters needed anymore.
       const tracks = await loadSavedTracks()
@@ -120,6 +132,18 @@ export default function App() {
     } catch { /* private mode — IDB still persists */ }
     saveSetting('lockScreenMode', lockScreenMode)
   }, [lockScreenMode])
+
+  // Persist per-track volumes after the boot load has populated the map.
+  // Debounced: dragging the slider fires a store update per step, and this
+  // app's iOS storage path is happiest with one small write, not twenty.
+  const trackVolumes = usePlayerStore((s) => s.trackVolumes)
+  useEffect(() => {
+    if (!ready) return
+    const timer = window.setTimeout(() => {
+      void saveSetting('trackVolumes', trackVolumes)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [trackVolumes, ready])
 
   useEffect(() => {
     setHandlers({
@@ -254,6 +278,20 @@ export default function App() {
     setPendingAddTracks(tracks)
   }, [])
 
+  // Track menu edits (metadata + shuffle weight). IndexedDB is the source of
+  // truth, then mirror into the library list and the live queue/original order
+  // so the playing row, PlayBar and lock screen see the new title immediately.
+  const handleUpdateTrack = useCallback(async (trackId: string, patch: Partial<Track>) => {
+    const existing = await getTrack(trackId)
+    if (!existing) return
+    const updated = { ...existing, ...patch }
+    await saveTrack(updated)
+    setLibraryTracks((prev) => prev.map((t) => (t.id === trackId ? updated : t)))
+    const st = usePlayerStore.getState()
+    st.setQueue(st.queue.map((t) => (t.id === trackId ? { ...t, ...patch } : t)))
+    st.setOriginalOrder(st.originalOrder.map((t) => (t.id === trackId ? { ...t, ...patch } : t)))
+  }, [])
+
   const handleCloseSheet = useCallback(() => setPendingAddTracks(null), [])
   const handleAfterAdd = useCallback(() => {
     setPendingAddTracks(null)
@@ -362,6 +400,7 @@ export default function App() {
             libraryMembership={hasSameTracks(queue, libraryTracks)}
             currentTrackId={currentTrack?.id ?? null}
             onReorderQueue={reorderQueue}
+            onUpdateTrack={handleUpdateTrack}
           />
         )
       case 'playlists':
@@ -437,6 +476,7 @@ export default function App() {
             currentQueueKey={currentQueueKey}
             onAddTracksToPlaylist={handleAddTracksToPlaylist}
             onReorderItems={handleReorderPlaylistItems}
+            onUpdateTrack={handleUpdateTrack}
           />
         )
       case 'logs':

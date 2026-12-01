@@ -30,6 +30,8 @@ interface Props {
   // Phase 3: occurrence-aware highlight — matches the exact queue occurrence
   // (playlist item id), so twin entries no longer light up together.
   currentQueueKey?: string | null
+  // Metadata / shuffle-weight edits from the queue-row menu.
+  onUpdateTrack?: (trackId: string, patch: Partial<Track>) => Promise<void> | void
 }
 
 // Hold-and-drag queue row in the single always-mounted Reorder tree: grip-only
@@ -143,7 +145,7 @@ function DragPlaylistRow({ itemId, track, position, isPlaying, editMode, isSelec
   )
 }
 
-export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist, onDeletePlaylist, onRemoveFromPlaylist, onAddTracksToPlaylist, onReorderItems, currentTrackId, currentQueueKey }: Props) {
+export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist, onDeletePlaylist, onRemoveFromPlaylist, onAddTracksToPlaylist, onReorderItems, currentTrackId, currentQueueKey, onUpdateTrack }: Props) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [activeTracks, setActiveTracks] = useState<Track[]>([])
   const [showCreate, setShowCreate] = useState(false)
@@ -252,6 +254,14 @@ export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist
     await onCreatePlaylist(name, [])
     setNewName('')
     setShowCreate(false)
+  }
+
+  // The active playlist resolves its own copies of library tracks, so metadata
+  // edits must patch this local list too — App updates the library and the
+  // live queue, but this screen keeps its own resolved snapshot.
+  const handleUpdateTrack = async (trackId: string, patch: Partial<Track>) => {
+    await onUpdateTrack?.(trackId, patch)
+    setActiveTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, ...patch } : t)))
   }
 
   const toggleSelect = (itemId: string) => {
@@ -546,6 +556,7 @@ export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist
           track={menu?.track ?? null}
           anchor={menu?.anchor}
           onClose={() => setMenu(null)}
+          onUpdateTrack={handleUpdateTrack}
         />
       </div>
     )

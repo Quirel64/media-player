@@ -11,7 +11,7 @@ A PWA media player web app that plays audio and video files, built with React + 
 - **Video display**: For video files, a `<video>` element is created but kept **paused** and seek-framed via `requestAnimationFrame` to show the correct frame when `sourceKind==='track'` and `!paused`.
 - **iOS session keeping**: Same-element handoff — `play` → `src=track`, `pause` → `src=silent placeholder` at `frozenPos` with `HOLD_RATE`, `resume` → `src=track` at `frozenPos`. All `play()` calls happen synchronously in the `MediaSession` action callback before any `await`, so PWA keeps activation (fixes `AbortError` cross-element). Queued `transitionRef`/`queuedCommandRef` handles overlapping `seek→100%`/`next` spam. `setPositionState` always with `trackDuration` + `frozenPos`, `publishPosition` not dependent on timers.
 - **State**: Zustand store (`playerStore.ts`)
-- **Shuffle**: Fisher-Yates with no-repeat cycling
+- **Shuffle**: weighted no-repeat cycling (Efraimidis–Spirakis keys, `src/lib/shuffle.ts`); per-track `shuffleWeight` biases position
 - **Media Session API**: Lock screen controls, metadata (single artwork `src/lib/artwork.ts` now, no play/pause toggle), seek bar
 - **PWA**: vite-plugin-pwa, service worker, GitHub Actions deploy
 
@@ -71,7 +71,7 @@ Current implementation in `useFolderPicker.ts` handles this correctly.
 - **Hidden `<video>` for audio files**: Confused iOS about session type. Audio files now use only `<audio>`.
 - **`navigator.audioSession.type = 'playback'`**: Initially removed, then **restored** — needed for the PWA/OPFS setup to keep sessions alive.
 - **`previoustrack`/`nexttrack` handlers**: These hide the ±10s skip buttons on iOS lock screen.
-- **Per-track volume** (was via Web Audio gain node): Removed with Web Audio. Global volume still works via `el.volume`.
+- **Per-track volume via Web Audio gain node**: Removed with Web Audio. Reintroduced (2026-12-01) as a plain multiplier on `el.volume` (`global × track`, clamped to 1) so the element stays the single audio path and iOS background playback is untouched.
 - **Dual-element silent anchor** (second `<audio>` at 0.001 with `handoff`, `pinAnchor`, `watchdog`) + **single-element freeze** (`volume 0.001` pin): Removed — PWA `AbortError` cross-element and bar drift to `131` while audio at `22.7`. Replaced by same-element silent placeholder (one permanent `<audio>` swaps `src` track<->WAV, `HOLD_RATE 1e-7`, duration-matched, not OPFS).
 
 ## File Structure
@@ -232,10 +232,7 @@ All core functionality verified on iOS 26.2 PWA + Windows:
 ## Planned Features (TODO)
 
 ### Track-level actions (context menu)
-- [ ] **Edit track metadata** — rename title/artist/album for files whose tags are missing or wrong (`name`, `artist`, `album` on `Track`; `fileName` stays as the blob key). Also the prerequisite for lyrics matching.
-- [ ] **Per-track volume** — per-track volume multiplier applied at load (`el.volume = global × track`). `trackVolumes` already exists in `PlayerState`.
-- [ ] **Shuffle weight** — per-track weight that biases the Fisher-Yates pick (higher = more likely, lower = less likely). Store on `Track`.
-- [ ] **Lyrics** — auto-fetch lyrics (e.g. LRCLIB) and optionally translate. Needs correct metadata first (see Edit track metadata).
+- [ ] **Lyrics** — auto-fetch lyrics (e.g. LRCLIB) and optionally translate. Metadata is now editable, so this is unblocked.
 
 ### Library / grouping
 - [ ] **Manual group override** — pin a track to a custom group when auto-grouping misses it (per-track `groupOverride`, reuses the existing Groups view). Do **not** build a full separate grouping system — it overlaps with playlists.
@@ -255,10 +252,12 @@ All core functionality verified on iOS 26.2 PWA + Windows:
    5. Queue/Group toggles and add-file buttons are easy to miss — enlarge tap targets.
    6. Drag inconsistency: in Order mode you can drag via hold *and* grips — decide which to keep.
 
-### In progress
-- [ ] **Track context menu** — long-press a track → menu (Edit track info / Track volume / Shuffle weight). **Gesture + adaptive menu done**: 450ms hold opens a bottom sheet on touch and a cursor-anchored popover on mouse (flips at viewport edges, Esc/outside-click closes). Keeping the press down and moving >16px dismisses it and starts the existing reorder drag from that point (grip not required, works in library + playlist queue rows, right-click on desktop). Menu items are preview-only (toast) until the actions land next round.
-
 ## Completed Features (DONE)
+- [x] **Track context menu + per-track actions** — 450ms hold on a row opens the menu; touch/pen gets the bottom sheet, mouse gets a cursor-anchored popover (flips on both axes at viewport edges, 10px margin, Esc/outside-click closes). Holding and moving >16px dismisses it and starts the existing reorder drag from that point (no grip needed; library + playlist queue rows; right-click works on desktop). Menu is suppressed in Select mode, playlist Edit mode, and the `+ Tracks` sheet.
+    - **Edit track info** — title/artist/album written through `saveTrack`; mirrors into the library list, live queue and `originalOrder`, and the playlist view's resolved copies, so PlayBar/lock screen update immediately. `fileName` stays the blob key.
+    - **Track volume** — per-track 0–100% multiplier on the global volume (`effectiveVolume()` in `useAudioEngine`, clamped to 1). Applied before every load on all platforms, so a quiet track never starts loud for a frame. Persisted as the `trackVolumes` setting (debounced 300ms).
+    - **Shuffle weight** — 0.5×–5× stored as `Track.shuffleWeight`; `weightedShuffle()` builds orders with Efraimidis–Spirakis keys, so every track still appears once per cycle but heavy tracks land earlier more often. Used by toggle-shuffle, repeat-all refresh, and `syncShuffleToQueue`.
+    - **Comparison switch** — `src/lib/menuStyle.ts` (`auto` / `popover` / `sheet`) settable via the Logs screen button or `?menu=popover|sheet`, so both layouts can be tested on one device.
 - [x] **Skip-mode toggle** — switch ±10s vs prev/next lock-screen buttons.
 - [x] **Playlists** — create/add/remove/reorder, duplicates allowed, thumbnails, Tracks/Queue/Edit modes, + Tracks picker (see `## Playlist feature — COMPLETE 2026-09-15` and `## Playlist Follow-ups`).
 - [x] **Playlist ordering** — drag to reorder a playlist; order persists.

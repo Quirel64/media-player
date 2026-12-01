@@ -57,6 +57,9 @@ interface TrackListProps {
   // When true the highlighted row is the library source of a playlist
   // occurrence playing elsewhere (muted dot, not the pulsing one).
   currentIsSource?: boolean
+  // Metadata / shuffle-weight edits from the row menu. App persists them to
+  // IndexedDB and mirrors them into the live queue.
+  onUpdateTrack?: (trackId: string, patch: Partial<Track>) => Promise<void> | void
 }
 
 function formatDuration(seconds: number): string {
@@ -225,7 +228,7 @@ function DragTrackRow({ track, index, isCurrent, currentIsSource, selectMode, is
   )
 }
 
-export function TrackList({ tracks, currentTrackIndex, onSelectTrack, onPickFolder, onPickFiles, onRemoveTracks, onAddToPlaylist, hideHeader, externalSelectMode, onExternalSelectModeChange, selectAllTrigger, selectClearTrigger, reorderMode, onReorderCommit, onHoldToOrder, showGrips, disableHold, onDropEnd, onReleaseWithoutDrop, externalSelectedIds, onSelectedIdsChange, currentIsSource }: TrackListProps & { onAddToPlaylist?: (tracks: Track[]) => void }) {
+export function TrackList({ tracks, currentTrackIndex, onSelectTrack, onPickFolder, onPickFiles, onRemoveTracks, onAddToPlaylist, hideHeader, externalSelectMode, onExternalSelectModeChange, selectAllTrigger, selectClearTrigger, reorderMode, onReorderCommit, onHoldToOrder, showGrips, disableHold, onDropEnd, onReleaseWithoutDrop, externalSelectedIds, onSelectedIdsChange, currentIsSource, onUpdateTrack }: TrackListProps & { onAddToPlaylist?: (tracks: Track[]) => void }) {
   const [internalSelectMode, setInternalSelectMode] = useState(false)
   const selectMode = externalSelectMode !== undefined ? externalSelectMode : internalSelectMode
   const setSelectMode = (v: boolean | ((prev: boolean) => boolean)) => {
@@ -576,6 +579,7 @@ export function TrackList({ tracks, currentTrackIndex, onSelectTrack, onPickFold
         track={menu?.track ?? null}
         anchor={menu?.anchor}
         onClose={() => setMenu(null)}
+        onUpdateTrack={onUpdateTrack}
       />
     </div>
   )

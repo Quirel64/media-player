@@ -83,6 +83,17 @@ const ECHO_BURST_MS = 4000
 /** Desktop/Windows freeze hold: element keeps playing muted at rate ~0. */
 const FROZEN_VOLUME = 0.001
 
+/** Per-track volume is a multiplier on the player volume (default 1). The
+ *  element's volume property caps at 1, so the product is clamped here. */
+function effectiveVolume(
+  state: { isMuted: boolean; volume: number; trackVolumes: Record<string, number> },
+  trackId: string | undefined,
+): number {
+  if (state.isMuted) return 0
+  const perTrack = trackId ? (state.trackVolumes[trackId] ?? 1) : 1
+  return Math.max(0, Math.min(1, state.volume * perTrack))
+}
+
 /** Apple-mobile Safari is the only platform where the PWA session-kill timer
  *  makes the silent-anchor keep-alive necessary (verified rounds 6-8). */
 const IS_APPLE_MOBILE = /iP(hone|od|ad)/.test(navigator.userAgent)
@@ -212,7 +223,7 @@ export function useAudioEngine() {
   const ownerRef = useRef<'idle' | 'track' | 'anchor' | 'frozen'>('idle')
   const pendingAnchorPosRef = useRef<number | null>(null)
 
-  const { currentTrackIndex, queue, volume, isMuted, setPlaying, setCurrentTime, setDuration, setCurrentTrackIndex } = usePlayerStore()
+  const { currentTrackIndex, queue, volume, isMuted, trackVolumes, setPlaying, setCurrentTime, setDuration, setCurrentTrackIndex } = usePlayerStore()
   const currentTrack = queue[currentTrackIndex]
   const [loadForce, setLoadForce] = useState(0)
 
@@ -557,7 +568,7 @@ export function useAudioEngine() {
         if (!IS_APPLE_MOBILE) {
           // Restore the Windows freeze-hold posture (muted/low-rate) before resume.
           const st = usePlayerStore.getState()
-          try { media.volume = st.isMuted ? 0 : st.volume } catch { /* ignore */ }
+          try { media.volume = effectiveVolume(st, st.queue[st.currentTrackIndex]?.id) } catch { /* ignore */ }
           setRate(media, 1)
         }
         if (Number.isFinite(resumePos) && Math.abs((media.currentTime || 0) - resumePos) > 0.15) try { media.currentTime = resumePos } catch {}
@@ -930,13 +941,13 @@ export function useAudioEngine() {
       drainCoalesced(idx, gen)
       return
     }
-    if (!IS_APPLE_MOBILE) {
-      // ARENA PORT: restore any Windows freeze-hold posture before the fresh
-      // load (frozen hold leaves the element muted at rate~0).
-      const st = usePlayerStore.getState()
-      try { el.volume = st.isMuted ? 0 : st.volume } catch { /* ignore */ }
-      setRate(el, 1)
-    }
+    // Apply the target level BEFORE the fresh load/play on every platform, so
+    // a per-track level never starts a beat late (iOS keeps the old element
+    // volume across a source swap). The rate restore is Windows-only: it
+    // undoes the freeze-hold posture.
+    const st = usePlayerStore.getState()
+    try { el.volume = effectiveVolume(st, track.id) } catch { /* ignore */ }
+    if (!IS_APPLE_MOBILE) setRate(el, 1)
     const instanceId = queueKey(track)
     // Every tap is fresh — always reset time/duration even for same fileName dupes
     setCurrentTime(0); setDuration(0); trackDurationRef.current = 0
@@ -1100,7 +1111,7 @@ export function useAudioEngine() {
     hideOffscreen(media); document.body.appendChild(media)
     try {
       const st = usePlayerStore.getState()
-      media.volume = st.isMuted ? 0 : st.volume
+      media.volume = effectiveVolume(st, st.queue[st.currentTrackIndex]?.id)
     } catch { /* ignore */ }
     return media
   }, [])
@@ -1522,7 +1533,9 @@ export function useAudioEngine() {
       })()
     }
   }, [queue.length])
-  useEffect(() => { if (mediaRef.current) mediaRef.current.volume = isMuted ? 0 : volume }, [volume, isMuted])
+  useEffect(() => {
+    if (mediaRef.current) mediaRef.current.volume = effectiveVolume({ isMuted, volume, trackVolumes }, currentTrack?.id)
+  }, [volume, isMuted, trackVolumes, currentTrack?.id])
   useEffect(() => () => { if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current) }, [])
 
   return { play, pause, remotePauseOrResume, togglePlay, seek, seekRelative: (d:number)=>seek(frozenPosRef.current+d), nextTrack, prevTrack, goToTrack, reorderQueue, markNextGesture, videoContainerRef }

@@ -79,3 +79,21 @@ export function fisherYatesShuffle<T>(arr: T[]): T[] {
   }
   return result
 }
+
+/**
+ * Weighted random permutation (Efraimidis–Spirakis): each item gets a key of
+ * random^(1/weight), then keys sort descending. Higher weight = more likely to
+ * land early, while still producing every item exactly once — so a "2x" track
+ * comes up twice as often as a normal one across shuffle cycles, not twice in
+ * the same cycle. Weight <= 0 or non-finite is treated as 1 (normal).
+ */
+export function weightedShuffle<T>(arr: T[], weightOf: (item: T) => number): T[] {
+  return arr
+    .map((item) => {
+      const raw = weightOf(item)
+      const weight = Number.isFinite(raw) && raw > 0 ? raw : 1
+      return { item, key: Math.pow(Math.random(), 1 / weight) }
+    })
+    .sort((a, b) => b.key - a.key)
+    .map((entry) => entry.item)
+}

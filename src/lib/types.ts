@@ -10,6 +10,8 @@ export interface Track {
   folderName: string
   mediaType: 'audio' | 'video'
   createdAt: number
+  // Relative chance of coming up in shuffle (1 = normal). Undefined means 1.
+  shuffleWeight?: number
   instanceId?: string // per-queue occurrence id (playlist dupes: same Track.id but different instanceId)
 }
 
