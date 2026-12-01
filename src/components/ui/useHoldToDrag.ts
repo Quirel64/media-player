@@ -1,10 +1,10 @@
 import { useRef, useEffect, useState, useCallback } from 'react'
 
-// Hold ~600ms (modern long-press timing — 1.5s feels broken) to start a drag
-// on already-live controls. Any pointer movement first means "scroll", so the
-// timer dies and scrolling stays intact. Exported so hold-progress UI (ring)
-// can share the exact timing — no magic numbers in two places.
-export const HOLD_MS = 600
+// Hold ~450ms (modern long-press timing — longer feels broken) to open the
+// row menu on already-live controls. Any pointer movement first means "scroll",
+// so the timer dies and scrolling stays intact. Exported so hold-progress UI
+// (ring) can share the exact timing — no magic numbers in two places.
+export const HOLD_MS = 450
 // Ring grace: plain taps (<100ms) never flash UI; the ring then fills in the
 // remaining time so lift still lands exactly at HOLD_MS.
 export const HOLD_RING_DELAY_MS = 100

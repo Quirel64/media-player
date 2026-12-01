@@ -5,6 +5,7 @@ import { PlayingIndicator } from '../ui/PlayingIndicator'
 import { HoldRing } from '../ui/HoldRing'
 import { useHoldToDrag, unblockTouchScroll } from '../ui/useHoldToDrag'
 import { TrackContextMenu } from '../ui/TrackContextMenu'
+import type { TrackMenuAnchor } from '../ui/TrackContextMenu'
 import { useScrollSlotSync } from '../ui/useScrollSlotSync'
 import { orderByIds } from '../../lib/queue'
 import { addLog } from '../../lib/logger'
@@ -91,7 +92,7 @@ function DragTrackRow({ track, index, isCurrent, currentIsSource, selectMode, is
   disableHold?: boolean
   // Long-press opens this row's context menu. Keeping the finger down and
   // dragging past the threshold closes it and enters order-mode drag instead.
-  onOpenMenu?: () => void
+  onOpenMenu?: (anchor: TrackMenuAnchor) => void
   onCloseMenu?: () => void
   // Stamp of the last drop commit: clicks inside it are the release itself.
   dropStampRef: React.RefObject<number>
@@ -110,7 +111,9 @@ function DragTrackRow({ track, index, isCurrent, currentIsSource, selectMode, is
     : useHoldToDrag({
         shouldStart: () => !selectMode && !!holdToOrder,
         onStarting: () => holdToOrder?.(),
-        onHoldFire: !selectMode ? onOpenMenu : undefined,
+        onHoldFire: !selectMode && onOpenMenu
+          ? (e) => onOpenMenu({ x: e.clientX, y: e.clientY, pointerType: e.pointerType })
+          : undefined,
         onFire: (e) => {
           onCloseMenu?.()
           try {
@@ -149,7 +152,7 @@ function DragTrackRow({ track, index, isCurrent, currentIsSource, selectMode, is
       {...(onOpenMenu && {
         onContextMenu: (e: React.MouseEvent) => {
           e.preventDefault()
-          onOpenMenu()
+          onOpenMenu({ x: e.clientX, y: e.clientY, pointerType: 'mouse' })
         },
       })}
       {...(hold.onPointerDown && {
@@ -254,11 +257,11 @@ export function TrackList({ tracks, currentTrackIndex, onSelectTrack, onPickFold
   }, [selectClearTrigger])
 
   // Per-track context menu (long-press). Lives here, not per row, so only one
-  // sheet exists no matter how long the list is.
-  const [menuTrack, setMenuTrack] = useState<Track | null>(null)
+  // menu exists no matter how long the list is.
+  const [menu, setMenu] = useState<{ track: Track; anchor: TrackMenuAnchor } | null>(null)
   useEffect(() => {
-    if (menuTrack && !tracks.some((t) => t.id === menuTrack.id)) setMenuTrack(null)
-  }, [tracks, menuTrack])
+    if (menu && !tracks.some((t) => t.id === menu.track.id)) setMenu(null)
+  }, [tracks, menu])
 
   // Single always-mounted Reorder tree: live order during drags, one
   // full-order commit at drop (orderByIds). Remount key covers track, select,
@@ -518,8 +521,8 @@ export function TrackList({ tracks, currentTrackIndex, onSelectTrack, onPickFold
                   draggedIdRef.current = id
                   setDragActive(true)
                 }}
-                onOpenMenu={selectMode ? undefined : () => setMenuTrack(track)}
-                onCloseMenu={() => setMenuTrack(null)}
+                onOpenMenu={selectMode ? undefined : (anchor) => setMenu({ track, anchor })}
+                onCloseMenu={() => setMenu(null)}
               />
             ))}
           </AnimatePresence>
@@ -569,7 +572,11 @@ export function TrackList({ tracks, currentTrackIndex, onSelectTrack, onPickFold
         )}
       </AnimatePresence>
 
-      <TrackContextMenu track={menuTrack} onClose={() => setMenuTrack(null)} />
+      <TrackContextMenu
+        track={menu?.track ?? null}
+        anchor={menu?.anchor}
+        onClose={() => setMenu(null)}
+      />
     </div>
   )
 }

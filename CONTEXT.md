@@ -256,7 +256,7 @@ All core functionality verified on iOS 26.2 PWA + Windows:
    6. Drag inconsistency: in Order mode you can drag via hold *and* grips — decide which to keep.
 
 ### In progress
-- [ ] **Track context menu** — long-press a track → bottom sheet (Edit track info / Track volume / Shuffle weight). **Gesture + sheet done this round**: 600ms hold opens it; keeping the finger down and moving >16px dismisses it and starts the existing reorder drag from that point (grip not required, works in library + playlist queue rows, right-click on desktop). Menu items are preview-only (toast) until the actions land next round.
+- [ ] **Track context menu** — long-press a track → menu (Edit track info / Track volume / Shuffle weight). **Gesture + adaptive menu done**: 450ms hold opens a bottom sheet on touch and a cursor-anchored popover on mouse (flips at viewport edges, Esc/outside-click closes). Keeping the press down and moving >16px dismisses it and starts the existing reorder drag from that point (grip not required, works in library + playlist queue rows, right-click on desktop). Menu items are preview-only (toast) until the actions land next round.
 
 ## Completed Features (DONE)
 - [x] **Skip-mode toggle** — switch ±10s vs prev/next lock-screen buttons.

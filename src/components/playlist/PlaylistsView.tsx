@@ -14,6 +14,7 @@ import { HoldRing } from '../ui/HoldRing'
 import { telemetryDragSample } from '../../lib/dragTelemetry'
 import { useHoldToDrag, unblockTouchScroll } from '../ui/useHoldToDrag'
 import { TrackContextMenu } from '../ui/TrackContextMenu'
+import type { TrackMenuAnchor } from '../ui/TrackContextMenu'
 import { useScrollSlotSync } from '../ui/useScrollSlotSync'
 import { AddTracksSheet } from './AddTracksSheet'
 
@@ -47,7 +48,7 @@ function DragPlaylistRow({ itemId, track, position, isPlaying, editMode, isSelec
   // When true, hold-to-drag is completely disabled (no hold ring, no pointer
   // handlers). Used in edit mode where dragging should never happen.
   disableHold?: boolean
-  onOpenMenu?: () => void
+  onOpenMenu?: (anchor: TrackMenuAnchor) => void
   onCloseMenu?: () => void
   dropStampRef: React.RefObject<number>
   onPlay: () => void
@@ -60,7 +61,9 @@ function DragPlaylistRow({ itemId, track, position, isPlaying, editMode, isSelec
     : useHoldToDrag({
         shouldStart: () => !editMode && !!onHoldToOrder,
         onStarting: () => onHoldToOrder?.(),
-        onHoldFire: !editMode ? onOpenMenu : undefined,
+        onHoldFire: !editMode && onOpenMenu
+          ? (e) => onOpenMenu({ x: e.clientX, y: e.clientY, pointerType: e.pointerType })
+          : undefined,
         onFire: (e) => {
           onCloseMenu?.()
           try {
@@ -97,7 +100,7 @@ function DragPlaylistRow({ itemId, track, position, isPlaying, editMode, isSelec
       {...(onOpenMenu && {
         onContextMenu: (e: React.MouseEvent) => {
           e.preventDefault()
-          onOpenMenu()
+          onOpenMenu({ x: e.clientX, y: e.clientY, pointerType: 'mouse' })
         },
       })}
       {...(hold.onPointerDown && {
@@ -154,8 +157,8 @@ export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist
   const [thumbs, setThumbs] = useState<Record<string, string>>(() => getCachedThumbnails())
   const [trackFileNameById, setTrackFileNameById] = useState<Record<string, string>>({})
   const [probeTick, setProbeTick] = useState(0)
-  // Queue-row long-press menu (track-level actions; one sheet at a time).
-  const [menuTrack, setMenuTrack] = useState<Track | null>(null)
+  // Queue-row long-press menu (track-level actions; one menu at a time).
+  const [menu, setMenu] = useState<{ track: Track; anchor: TrackMenuAnchor } | null>(null)
 
   const active = activeId ? playlists.find(p => p.id === activeId) ?? null : null
 
@@ -466,8 +469,8 @@ export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist
                           draggedIdRef.current = id
                           setDragActive(true)
                         }}
-                        onOpenMenu={editMode ? undefined : () => setMenuTrack(t)}
-                        onCloseMenu={() => setMenuTrack(null)}
+                        onOpenMenu={editMode ? undefined : (anchor) => setMenu({ track: t, anchor })}
+                        onCloseMenu={() => setMenu(null)}
                       />
                     )
                   })}
@@ -539,7 +542,11 @@ export function PlaylistsView({ playlists, onCreatePlaylist, onForcePlayPlaylist
             onAdd={async (tracks) => { await onAddTracksToPlaylist(active.id, tracks) }}
           />
         )}
-        <TrackContextMenu track={menuTrack} onClose={() => setMenuTrack(null)} />
+        <TrackContextMenu
+          track={menu?.track ?? null}
+          anchor={menu?.anchor}
+          onClose={() => setMenu(null)}
+        />
       </div>
     )
   }
