@@ -58,7 +58,7 @@ const ITEMS: Array<{ action: TrackMenuAction; label: string; hint: string; icon:
   {
     action: 'weight',
     label: 'Shuffle weight',
-    hint: 'How often this track comes up',
+    hint: 'How early it lands in a shuffle cycle',
     icon: (
       <svg viewBox="0 0 20 20" className="h-full w-full" fill="none" stroke="currentColor" strokeWidth="1.6">
         <path d="M3 6h3l8 8h3M14 6h3v3M3 14h3l3-3" strokeLinecap="round" strokeLinejoin="round" />
@@ -379,7 +379,7 @@ export function TrackContextMenu({ track, anchor, onClose, onUpdateTrack }: Trac
             style={{ margin: '6px 0' }}
             aria-label="Shuffle weight"
           />
-          <p style={HINT}>Higher means this track comes up more often when shuffle builds its order. 1× is normal.</p>
+          <p style={HINT}>Higher makes this track land earlier in each shuffle cycle. Every track still plays once per cycle; 1× is normal.</p>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button type="button" onClick={() => setView('list')} style={GHOST_BUTTON}>Back</button>
             <button
