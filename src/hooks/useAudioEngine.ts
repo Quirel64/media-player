@@ -8,6 +8,7 @@ import { addLog } from '../lib/logger'
 import { isVideoPausedMode, isVideoDelayedStart, isLockWarmCycle, getWarmCycleDelay } from '../lib/mediaFlags'
 import { createSilentWavUrl, describeSilentWav } from '../lib/silentAudio'
 import { getPlayingArtwork } from '../lib/artwork'
+import { attachAudioGain, detachAudioGain, disposeAudioGain, setElementVolume, resumeAudioGain } from '../lib/audioGain'
 
 /*
   FINAL — Same-element source swap (Arena idea + your 0.0000001 tweak).
@@ -534,6 +535,9 @@ export function useAudioEngine() {
   }, [activateSourceInner, lockSwap])
 
   const play = useCallback(async () => {
+    // Called from the tap/lock-screen gesture stack: the only reliable moment
+    // to start an iOS AudioContext.
+    resumeAudioGain()
     const state = usePlayerStore.getState()
     const track = state.queue[state.currentTrackIndex] ?? currentTrack
     const media = mediaRef.current
@@ -565,12 +569,11 @@ export function useAudioEngine() {
       const vResume = videoRef.current
       if (sourceKindRef.current === 'track' && currentBlobIsTrack) {
         setAudioSessionType()
-        if (!IS_APPLE_MOBILE) {
-          // Restore the Windows freeze-hold posture (muted/low-rate) before resume.
-          const st = usePlayerStore.getState()
-          try { media.volume = effectiveVolume(st, st.queue[st.currentTrackIndex]?.id) } catch { /* ignore */ }
-          setRate(media, 1)
-        }
+        // Re-assert the level on every resume. Routed elements keep it on the
+        // gain node; on Windows this also undoes the freeze-hold volume.
+        const st = usePlayerStore.getState()
+        setElementVolume(media, effectiveVolume(st, st.queue[st.currentTrackIndex]?.id))
+        if (!IS_APPLE_MOBILE) setRate(media, 1)
         if (Number.isFinite(resumePos) && Math.abs((media.currentTime || 0) - resumePos) > 0.15) try { media.currentTime = resumePos } catch {}
         // Ensure video seeked to resumePos before play (fix ahead after lock resume)
         if (isVideoResume && vResume && vResume.src) {
@@ -684,7 +687,7 @@ export function useAudioEngine() {
       // path (volume/rate restored there); a pause press while frozen is
       // routed to resume by remotePauseOrResume (Chromium derives the icon
       // from the playing-muted element and sends the play key as "pause").
-      try { media.volume = FROZEN_VOLUME } catch { /* ignore */ }
+      try { setElementVolume(media, FROZEN_VOLUME) } catch { /* ignore */ }
       setRate(media, 0)
       try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused' } catch {}
       publishPosition(trackDurationRef.current || media.duration, pos, 0)
@@ -946,7 +949,7 @@ export function useAudioEngine() {
     // volume across a source swap). The rate restore is Windows-only: it
     // undoes the freeze-hold posture.
     const st = usePlayerStore.getState()
-    try { el.volume = effectiveVolume(st, track.id) } catch { /* ignore */ }
+    setElementVolume(el, effectiveVolume(st, track.id))
     if (!IS_APPLE_MOBILE) setRate(el, 1)
     const instanceId = queueKey(track)
     // Every tap is fresh — always reset time/duration even for same fileName dupes
@@ -1109,9 +1112,12 @@ export function useAudioEngine() {
     const media = document.createElement('audio')
     media.preload = 'auto'; media.controls = true; media.setAttribute('playsinline','true'); media.setAttribute('webkit-playsinline','true'); media.setAttribute('x-webkit-airplay','allow'); (media as unknown as { dataset: Record<string,string> }).dataset.sessionOwner='permanent'
     hideOffscreen(media); document.body.appendChild(media)
+    // Must happen before the first src: routing an element later is allowed,
+    // but attaching while it is already playing is more fragile on iOS.
+    attachAudioGain(media)
     try {
       const st = usePlayerStore.getState()
-      media.volume = effectiveVolume(st, st.queue[st.currentTrackIndex]?.id)
+      setElementVolume(media, effectiveVolume(st, st.queue[st.currentTrackIndex]?.id))
     } catch { /* ignore */ }
     return media
   }, [])
@@ -1294,6 +1300,7 @@ export function useAudioEngine() {
     try {
       if (old) {
         try { old.pause() } catch { /* ignore */ }
+        detachAudioGain(old)
         old.removeAttribute('src')
         try { old.load() } catch { /* ignore */ }
         old.remove()
@@ -1335,6 +1342,7 @@ export function useAudioEngine() {
     setAudioSessionType(); addLog('permanent audio element ready (same-element handoff)')
     return () => {
       transitionTokenRef.current+=1; media.pause(); media.removeAttribute('src'); media.load(); media.remove(); mediaRef.current=null
+      disposeAudioGain()
       if (anchorUrlRef.current) URL.revokeObjectURL(anchorUrlRef.current); if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current)
     }
   }, [makeMediaElement, wireMediaElement])
@@ -1534,7 +1542,7 @@ export function useAudioEngine() {
     }
   }, [queue.length])
   useEffect(() => {
-    if (mediaRef.current) mediaRef.current.volume = effectiveVolume({ isMuted, volume, trackVolumes }, currentTrack?.id)
+    if (mediaRef.current) setElementVolume(mediaRef.current, effectiveVolume({ isMuted, volume, trackVolumes }, currentTrack?.id))
   }, [volume, isMuted, trackVolumes, currentTrack?.id])
   useEffect(() => () => { if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current) }, [])
 

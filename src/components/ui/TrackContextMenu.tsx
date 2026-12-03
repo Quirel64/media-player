@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import type { Track } from '../../lib/types'
 import { resolveMenuStyle } from '../../lib/menuStyle'
+import { isAudioGainEnabled, isAudioGainRouted } from '../../lib/audioGain'
+import { addLog } from '../../lib/logger'
 import { usePlayerStore } from '../../stores/playerStore'
 import { showError } from './Toast'
 
@@ -219,6 +221,15 @@ export function TrackContextMenu({ track, anchor, onClose, onUpdateTrack }: Trac
       setDraft({ name: track.name, artist: track.artist, album: track.album })
     } else if (action === 'weight') {
       setWeight(track.shuffleWeight ?? 1)
+    } else if (action === 'volume') {
+      // Device diagnostics: which output path owns this level right now.
+      const level = Math.round((trackVolumes[track.id] ?? 1) * 100)
+      const route = isAudioGainRouted()
+        ? 'web-audio gain'
+        : isAudioGainEnabled()
+          ? 'element.volume (routing failed — check logs)'
+          : 'element.volume'
+      addLog(`track volume editor: ${level}% on ${track.name} (${route})`)
     }
     setView(action)
   }

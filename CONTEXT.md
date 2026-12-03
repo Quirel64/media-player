@@ -67,11 +67,11 @@ iOS Safari has a known bug where dynamically created `<input type="file">` eleme
 Current implementation in `useFolderPicker.ts` handles this correctly.
 
 ### What We Removed (and Why)
-- **Web Audio API** (`AudioContext`, `GainNode`, `MediaElementAudiosourceNode`): Interfered with iOS media session tracking. Audio now plays directly from `<audio>` element to speakers.
+- **Web Audio API** (`AudioContext`, `GainNode`, `MediaElementAudioSourceNode`): Originally removed — it interfered with iOS media session tracking in the old two-element design. Reintroduced (2026-12-03) **only as an iOS output path** (`src/lib/audioGain.ts`): iOS ignores `HTMLMediaElement.volume` entirely, so per-track/global volume needs a GainNode there. Desktop still plays the element directly. A routed element cannot be un-routed, so the path is chosen at element creation and falls back via Logs `Gain: Off` or `?audiogain=off`.
 - **Hidden `<video>` for audio files**: Confused iOS about session type. Audio files now use only `<audio>`.
 - **`navigator.audioSession.type = 'playback'`**: Initially removed, then **restored** — needed for the PWA/OPFS setup to keep sessions alive.
 - **`previoustrack`/`nexttrack` handlers**: These hide the ±10s skip buttons on iOS lock screen.
-- **Per-track volume via Web Audio gain node**: Removed with Web Audio. Reintroduced (2026-12-01) as a plain multiplier on `el.volume` (`global × track`, clamped to 1) so the element stays the single audio path and iOS background playback is untouched.
+- **Per-track volume**: 0–100% multiplier on the global volume (`global × track`, clamped to 1). Windows/Android use `el.volume`; iOS uses a Web Audio `GainNode` because WebKit silently ignores element volume. Applied before every load so a quiet track never starts loud for a frame.
 - **Dual-element silent anchor** (second `<audio>` at 0.001 with `handoff`, `pinAnchor`, `watchdog`) + **single-element freeze** (`volume 0.001` pin): Removed — PWA `AbortError` cross-element and bar drift to `131` while audio at `22.7`. Replaced by same-element silent placeholder (one permanent `<audio>` swaps `src` track<->WAV, `HOLD_RATE 1e-7`, duration-matched, not OPFS).
 
 ## File Structure
@@ -81,7 +81,8 @@ Current implementation in `useFolderPicker.ts` handles this correctly.
 - `src/stores/playerStore.ts` — Zustand state (queue, shuffle, repeat, volume)
 - `src/lib/opfs.ts` — OPFS read/write/delete
 - `src/lib/idb.ts` — IndexedDB for tracks, playlists, settings
-- `src/lib/shuffle.ts` — Fisher-Yates shuffle, track ID generation
+- `src/lib/shuffle.ts` — Weighted shuffle (Efraimidis–Spirakis), track ID generation
+- `src/lib/audioGain.ts` — iOS volume routing: AudioContext gain graph, mode toggle (`?audiogain=`), context/resume logging
 - `src/lib/types.ts` — Track, Playlist, RepeatMode types
 - `src/lib/format.ts` — Shared utilities (formatTime)
 - `src/lib/artwork.ts` — SVG artwork generation for MediaSession lock screen (music note for playing, pause icon for paused)
@@ -255,9 +256,11 @@ All core functionality verified on iOS 26.2 PWA + Windows:
 ## Completed Features (DONE)
 - [x] **Track context menu + per-track actions** — 450ms hold on a row opens the menu; touch/pen gets the bottom sheet, mouse gets a cursor-anchored popover (flips on both axes at viewport edges, 10px margin, Esc/outside-click closes). Holding and moving >16px dismisses it and starts the existing reorder drag from that point (no grip needed; library + playlist queue rows; right-click works on desktop). Menu is suppressed in Select mode, playlist Edit mode, and the `+ Tracks` sheet.
     - **Edit track info** — title/artist/album written through `saveTrack`; mirrors into the library list, live queue and `originalOrder`, and the playlist view's resolved copies, so PlayBar/lock screen update immediately. `fileName` stays the blob key.
-    - **Track volume** — per-track 0–100% multiplier on the global volume (`effectiveVolume()` in `useAudioEngine`, clamped to 1). Applied before every load on all platforms, so a quiet track never starts loud for a frame. Persisted as the `trackVolumes` setting (debounced 300ms).
-    - **Shuffle weight** — 0.5×–5× stored as `Track.shuffleWeight`; `weightedShuffle()` builds orders with Efraimidis–Spirakis keys, so every track still appears once per cycle but heavy tracks land earlier more often. Used by toggle-shuffle, repeat-all refresh, and `syncShuffleToQueue`.
+    - **Track volume** — per-track 0–100% multiplier on the global volume, clamped to 1 and applied before every load so a quiet track never starts loud for a frame. Desktop uses `element.volume`; **iOS uses a Web Audio GainNode** because WebKit ignores `element.volume` (returns 1, silently discards writes). Persisted as the `trackVolumes` setting (debounced 300ms). Logs `Gain: Auto/On/Off` + `?audiogain=` choose the path; routing is fixed at element creation, so changes need a reload.
+    - **Shuffle weight** — 0.5×–5× stored as `Track.shuffleWeight`; `weightedShuffle()` builds orders with Efraimidis–Spirakis keys, so every track still appears once per cycle but heavy tracks land earlier more often. Used by toggle-shuffle, repeat-all refresh, and `syncShuffleToQueue`; every new cycle re-rolls fresh keys (weights unchanged), so the order differs each pass.
     - **Comparison switch** — `src/lib/menuStyle.ts` (`auto` / `popover` / `sheet`) settable via the Logs screen button or `?menu=popover|sheet`, so both layouts can be tested on one device.
+
+**iOS per-track volume — pending device verification (2026-12-03):** WebKit ignores `HTMLMediaElement.volume` (writes are silently discarded, getter stays 1), so iOS needs `AudioContext.createMediaElementSource -> GainNode -> destination`. Desktop and forced-routing Chromium are verified (gain follows the slider, mute and global volume; element stays at unity; switching tracks re-applies). Still needs iPhone checks for: audible attenuation, lock-screen/background continuation, silent-switch behavior, and route changes (headphones). If the graph breaks playback, Logs `Gain: Off` (or `?audiogain=off`) + reload falls back to `element.volume`; per-track volume will then be desktop-only.
 - [x] **Skip-mode toggle** — switch ±10s vs prev/next lock-screen buttons.
 - [x] **Playlists** — create/add/remove/reorder, duplicates allowed, thumbnails, Tracks/Queue/Edit modes, + Tracks picker (see `## Playlist feature — COMPLETE 2026-09-15` and `## Playlist Follow-ups`).
 - [x] **Playlist ordering** — drag to reorder a playlist; order persists.

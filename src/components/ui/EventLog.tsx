@@ -6,6 +6,7 @@ import { getStorageEstimate, getTruthfulStorageReport } from '../../lib/idb'
 import { getProbeDuringPlayback, setProbeDuringPlayback, clearThumbnailFailureMarks } from '../../lib/thumbnail'
 import { isVideoPausedMode, setVideoPausedMode, isLockResilientToggle, setLockResilientToggle, isLockReviveOnHidden, setLockReviveOnHidden, isVideoDelayedStart, setVideoDelayedStart, getLockReviveDelay, setLockReviveDelay, isMinimalHandlers, setMinimalHandlers, isEchoAwareToggle, setEchoAwareToggle, isLockWarmCycle, setLockWarmCycle, getWarmCycleDelay, setWarmCycleDelay } from '../../lib/mediaFlags'
 import { getMenuStyle, setMenuStyle, type MenuStyle } from '../../lib/menuStyle'
+import { getAudioGainMode, setAudioGainMode, isAudioGainEnabled, type AudioGainMode } from '../../lib/audioGain'
 
 export function EventLog() {
   const [entries, setEntries] = useState<string[]>(() => getLogs())
@@ -21,6 +22,7 @@ export function EventLog() {
   const [warmCycle, setWarmCycle] = useState(() => isLockWarmCycle())
   const [warmDelay, setWarmDelay] = useState(() => getWarmCycleDelay())
   const [menuStyle, setMenuStyleState] = useState<MenuStyle>(() => getMenuStyle())
+  const [audioGain, setAudioGainState] = useState<AudioGainMode>(() => getAudioGainMode())
 
   useEffect(() => subscribeLogs(setEntries), [])
 
@@ -106,6 +108,16 @@ export function EventLog() {
     addLog(`context menu style → ${next}${next === 'auto' ? ' (touch=sheet, mouse=popover)' : ` (forced ${next})`}`)
   }
 
+  // iOS ignores element.volume; Auto routes through a Web Audio gain there and
+  // uses element.volume elsewhere. The engine picks this at element creation,
+  // so a change needs a reload (a routed element cannot be un-routed).
+  const cycleAudioGain = () => {
+    const next: AudioGainMode = audioGain === 'auto' ? 'on' : audioGain === 'on' ? 'off' : 'auto'
+    setAudioGainState(next)
+    setAudioGainMode(next)
+    addLog(`audio gain routing → ${next} (reload to apply; this boot: ${isAudioGainEnabled() ? 'web-audio gain' : 'element.volume'})`)
+  }
+
   const runGroupPreview = () => {
     if (queue.length === 0) { addLog('group preview: queue empty'); return }
     const res = groupTracks(queue, { minGroupSize: 2 })
@@ -148,6 +160,13 @@ export function EventLog() {
             title="Track context menu layout. Auto: touch/pen = bottom sheet, mouse = cursor popover. Cycle to force Popover or Sheet on every device so the two can be compared. Also settable with ?menu=popover or ?menu=sheet."
           >
             Menu: {menuStyle === 'auto' ? 'Auto' : menuStyle === 'popover' ? 'Popover' : 'Sheet'}
+          </button>
+          <button
+            onClick={cycleAudioGain}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium ${audioGain !== 'auto' ? 'bg-indigo-600 text-white hover:bg-indigo-500' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
+            title="Per-track volume engine. iOS ignores HTMLMediaElement.volume, so Auto routes playback through a Web Audio GainNode on iPhone/iPad and uses element.volume elsewhere. On/Off force the choice. The engine picks this when the audio element is created — reload after changing. Also settable with ?audiogain=on or ?audiogain=off."
+          >
+            Gain: {audioGain === 'auto' ? 'Auto' : audioGain === 'on' ? 'On' : 'Off'}
           </button>
           <button
             onClick={toggleProbePlay}

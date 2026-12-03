@@ -1,0 +1,196 @@
+/*
+  iOS ignores HTMLMediaElement.volume: the setter silently accepts the write,
+  the getter still reports 1, and playback stays at the hardware level. Desktop
+  browsers honor it, which is why the same per-track slider worked on Windows
+  and did nothing on iPhone.
+
+  The only supported way to attenuate an element on iOS is to route it through
+  an AudioContext GainNode (createMediaElementSource -> GainNode -> destination).
+  That has a permanent consequence: once an element is routed, its audio belongs
+  to the graph and cannot be sent back to the native path, so this is scoped to
+  iOS by default and stays behind a switch. If the graph ever misbehaves on a
+  device, the user can force element.volume with the Logs toggle or
+  ?audiogain=off and reload.
+
+  Read at element creation time; changing the mode needs a reload because a
+  routed element cannot be un-routed.
+*/
+import { addLog } from './logger'
+
+export type AudioGainMode = 'auto' | 'on' | 'off'
+
+const STORAGE_KEY = 'audio-gain-routing'
+
+function isIOS(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent
+  if (/iP(hone|od|ad)/.test(ua)) return true
+  // iPadOS 13+ reports a desktop "MacIntel" UA; touch points give it away.
+  return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1
+}
+
+export function getAudioGainMode(): AudioGainMode {
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get('audiogain')
+    if (fromUrl === 'auto' || fromUrl === 'on' || fromUrl === 'off') return fromUrl
+  } catch { /* ignore */ }
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (saved === 'auto' || saved === 'on' || saved === 'off') return saved
+  } catch { /* private mode */ }
+  return 'auto'
+}
+
+export function setAudioGainMode(mode: AudioGainMode): void {
+  try { localStorage.setItem(STORAGE_KEY, mode) } catch { /* private mode */ }
+}
+
+/** Whether this boot should use a Web Audio gain node at all. */
+export function isAudioGainEnabled(): boolean {
+  const mode = getAudioGainMode()
+  return mode === 'auto' ? isIOS() : mode === 'on'
+}
+
+let ctx: AudioContext | null = null
+let source: MediaElementAudioSourceNode | null = null
+let gain: GainNode | null = null
+let routedEl: HTMLAudioElement | null = null
+let currentGain = 1
+let windowHooksInstalled = false
+let lastResumeLogAt = 0
+
+function ensureContext(): AudioContext | null {
+  if (ctx && ctx.state !== 'closed') return ctx
+  type AudioContextCtor = typeof AudioContext
+  const Ctor: AudioContextCtor | undefined =
+    window.AudioContext ?? (window as unknown as { webkitAudioContext?: AudioContextCtor }).webkitAudioContext
+  if (!Ctor) {
+    addLog('web-audio gain unavailable: no AudioContext in this browser')
+    return null
+  }
+  try {
+    // "playback" trades latency for stability, which suits a media player.
+    ctx = new Ctor({ latencyHint: 'playback' })
+    addLog(`web-audio context created (${ctx.state}, ${Math.round(ctx.sampleRate)} Hz)`)
+    ctx.addEventListener('statechange', () => {
+      addLog(`web-audio context state: ${ctx?.state ?? 'closed'}`)
+    })
+    return ctx
+  } catch (e) {
+    addLog(`web-audio context failed: ${e}`)
+    ctx = null
+    return null
+  }
+}
+
+/** Resume from a user gesture (iOS starts contexts suspended). */
+export function resumeAudioGain(): void {
+  if (!gain || !ctx) return
+  const context = ctx
+  if (context.state === 'running') return
+  const now = Date.now()
+  // A pointerdown storm must not produce a log line per tap.
+  if (now - lastResumeLogAt > 2000) {
+    lastResumeLogAt = now
+    addLog(`web-audio resume requested (state ${context.state})`)
+  }
+  void context.resume()
+    .then(() => addLog(`web-audio context resumed (${context.state})`))
+    .catch((e) => addLog(`web-audio resume failed: ${e}`))
+}
+
+function installWindowHooks(el: HTMLAudioElement): void {
+  // The first real tap is the gesture that lets iOS start the context. Capture
+  // so it runs even if a row handler stops propagation. The element listener
+  // is per-element (rebuilds create a fresh one), so it sits outside the guard.
+  el.addEventListener('play', resumeAudioGain)
+  if (windowHooksInstalled) return
+  windowHooksInstalled = true
+  const resume = () => resumeAudioGain()
+  window.addEventListener('pointerdown', resume, true)
+  window.addEventListener('keydown', resume, true)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resume()
+    else addLog(`app hidden (web-audio ${ctx?.state ?? 'none'})`)
+  })
+}
+
+/**
+ * Route `el` through Web Audio. Returns true when the graph is active.
+ * Safe to call for a replacement element: the previous graph is detached.
+ */
+export function attachAudioGain(el: HTMLAudioElement): boolean {
+  if (!isAudioGainEnabled()) {
+    if (isIOS()) addLog('audio routing: element.volume only — iOS ignores it, so per-track volume will not be audible (set Gain: On to test Web Audio)')
+    return false
+  }
+  if (routedEl === el && source && gain) return true
+  detachAudioGain()
+
+  const context = ensureContext()
+  if (!context) return false
+  try {
+    const src = context.createMediaElementSource(el)
+    const g = context.createGain()
+    g.gain.value = currentGain
+    src.connect(g).connect(context.destination)
+    source = src
+    gain = g
+    routedEl = el
+    // The element must stay at unity when the graph owns the level.
+    try { el.volume = 1 } catch { /* ignore */ }
+    installWindowHooks(el)
+    addLog(`audio routing: web-audio gain ON (${context.state}) — element.volume ignored on iOS`)
+    return true
+  } catch (e) {
+    addLog(`web-audio gain attach failed: ${e}`)
+    try { source?.disconnect(); gain?.disconnect() } catch { /* ignore */ }
+    source = null
+    gain = null
+    routedEl = null
+    return false
+  }
+}
+
+/**
+ * The single place that applies a level to an element. Routed elements take the
+ * value on the GainNode (and stay at unity); everything else uses element.volume.
+ */
+export function setElementVolume(el: HTMLAudioElement, value: number): void {
+  const v = Math.max(0, Math.min(1, value))
+  if (routedEl === el && gain) {
+    currentGain = v
+    try { gain.gain.value = v } catch { /* ignore */ }
+    try { if (el.volume !== 1) el.volume = 1 } catch { /* ignore */ }
+    return
+  }
+  try { el.volume = v } catch { /* ignore */ }
+}
+
+export function detachAudioGain(el?: HTMLAudioElement): void {
+  if (el && routedEl && routedEl !== el) return
+  if (routedEl) routedEl.removeEventListener('play', resumeAudioGain)
+  try { source?.disconnect() } catch { /* ignore */ }
+  try { gain?.disconnect() } catch { /* ignore */ }
+  source = null
+  gain = null
+  routedEl = null
+}
+
+/** Full teardown (engine unmount). A rebuild only calls detachAudioGain. */
+export function disposeAudioGain(): void {
+  detachAudioGain()
+  if (ctx && ctx.state !== 'closed') {
+    void ctx.close().catch(() => { /* ignore */ })
+  }
+  ctx = null
+}
+
+export function isAudioGainRouted(): boolean {
+  return !!gain && !!routedEl
+}
+
+/** Current graph gain, or null when this boot is using element.volume. */
+export function getAudioGainValue(): number | null {
+  return gain ? currentGain : null
+}
