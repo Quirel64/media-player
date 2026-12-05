@@ -199,6 +199,16 @@ export function isAudioGainRouted(): boolean {
   return !!gain && !!routedEl
 }
 
+/**
+ * One-line snapshot of the graph for engine logs. The output latency is the
+ * useful number on iOS: it grows when the context moves to background audio,
+ * which is exactly when the silent track start appears.
+ */
+export function getAudioGainSummary(): string | null {
+  if (!ctx) return null
+  return `${ctx.state}, base ${latencyMs(ctx.baseLatency)}, output ${latencyMs(ctx.outputLatency)}`
+}
+
 /** Current graph gain, or null when this boot is using element.volume. */
 export function getAudioGainValue(): number | null {
   return gain ? currentGain : null

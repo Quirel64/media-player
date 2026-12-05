@@ -4,7 +4,7 @@ import { usePlayerStore } from '../../stores/playerStore'
 import { groupTracks, describeGroups } from '../../lib/group'
 import { getStorageEstimate, getTruthfulStorageReport } from '../../lib/idb'
 import { getProbeDuringPlayback, setProbeDuringPlayback, clearThumbnailFailureMarks } from '../../lib/thumbnail'
-import { isVideoPausedMode, setVideoPausedMode, isLockResilientToggle, setLockResilientToggle, isLockReviveOnHidden, setLockReviveOnHidden, isVideoDelayedStart, setVideoDelayedStart, getLockReviveDelay, setLockReviveDelay, isMinimalHandlers, setMinimalHandlers, isEchoAwareToggle, setEchoAwareToggle, isLockWarmCycle, setLockWarmCycle, getWarmCycleDelay, setWarmCycleDelay } from '../../lib/mediaFlags'
+import { isVideoPausedMode, setVideoPausedMode, isLockResilientToggle, setLockResilientToggle, isLockReviveOnHidden, setLockReviveOnHidden, isVideoDelayedStart, setVideoDelayedStart, getLockReviveDelay, setLockReviveDelay, isMinimalHandlers, setMinimalHandlers, isEchoAwareToggle, setEchoAwareToggle, isLockWarmCycle, setLockWarmCycle, getWarmCycleDelay, setWarmCycleDelay, isSeekFlushEnabled, setSeekFlushEnabled } from '../../lib/mediaFlags'
 import { getMenuStyle, setMenuStyle, type MenuStyle } from '../../lib/menuStyle'
 import { getAudioGainMode, setAudioGainMode, isAudioGainEnabled, type AudioGainMode } from '../../lib/audioGain'
 
@@ -23,6 +23,7 @@ export function EventLog() {
   const [warmDelay, setWarmDelay] = useState(() => getWarmCycleDelay())
   const [menuStyle, setMenuStyleState] = useState<MenuStyle>(() => getMenuStyle())
   const [audioGain, setAudioGainState] = useState<AudioGainMode>(() => getAudioGainMode())
+  const [seekFlush, setSeekFlushState] = useState(() => isSeekFlushEnabled())
 
   useEffect(() => subscribeLogs(setEntries), [])
 
@@ -118,6 +119,16 @@ export function EventLog() {
     addLog(`audio gain routing → ${next} (reload to apply; this boot: ${isAudioGainEnabled() ? 'web-audio gain' : 'element.volume'})`)
   }
 
+  // WebKit 328316 experiment: a currentTime seek on the routed element can
+  // replay the file's start for ~1s. ON reloads the track at the seek target
+  // once the seek settles, which resets the audio tap (same fresh load the
+  // paused→seek→unpause path already uses). A/B against OFF.
+  const toggleSeekFlush = () => {
+    const next = !seekFlush
+    setSeekFlushState(next)
+    setSeekFlushEnabled(next)
+  }
+
   const runGroupPreview = () => {
     if (queue.length === 0) { addLog('group preview: queue empty'); return }
     const res = groupTracks(queue, { minGroupSize: 2 })
@@ -167,6 +178,13 @@ export function EventLog() {
             title="Per-track volume engine. iOS ignores HTMLMediaElement.volume, so Auto routes playback through a Web Audio GainNode on iPhone/iPad and uses element.volume elsewhere. On/Off force the choice. The engine picks this when the audio element is created — reload after changing. Also settable with ?audiogain=on or ?audiogain=off."
           >
             Gain: {audioGain === 'auto' ? 'Auto' : audioGain === 'on' ? 'On' : 'Off'}
+          </button>
+          <button
+            onClick={toggleSeekFlush}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium ${seekFlush ? 'bg-emerald-600 text-white hover:bg-emerald-500' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
+            title="WebKit 328316 experiment. Safari 27 can replay the file's start for ~1s after a seek on the Web Audio-routed element. ON reloads the track at the seek target after the seek settles (the same fresh load the paused→seek→unpause path uses). Compare ON vs OFF; also ?seekflush=reload|off."
+          >
+            Seek flush: {seekFlush ? 'ON' : 'OFF'}
           </button>
           <button
             onClick={toggleProbePlay}
