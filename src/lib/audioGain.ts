@@ -59,6 +59,9 @@ let currentGain = 1
 let windowHooksInstalled = false
 let lastResumeLogAt = 0
 
+const latencyMs = (v: number | undefined) =>
+  typeof v === 'number' && v > 0 ? `${Math.round(v * 1000)} ms` : 'n/a'
+
 function ensureContext(): AudioContext | null {
   if (ctx && ctx.state !== 'closed') return ctx
   type AudioContextCtor = typeof AudioContext
@@ -69,9 +72,13 @@ function ensureContext(): AudioContext | null {
     return null
   }
   try {
-    // "playback" trades latency for stability, which suits a media player.
-    ctx = new Ctor({ latencyHint: 'playback' })
-    addLog(`web-audio context created (${ctx.state}, ${Math.round(ctx.sampleRate)} Hz)`)
+    // 'interactive' keeps the output buffer small. 'playback' let iOS 27 buffer
+    // roughly a second, which showed up as a silent track start and a burst of
+    // pre-seek audio when scrubbing. WebKit also has a separate tap bug after a
+    // seek/resume (bug 328316), so the latency numbers below tell us which one
+    // we are still looking at.
+    ctx = new Ctor({ latencyHint: 'interactive' })
+    addLog(`web-audio context created (${ctx.state}, ${Math.round(ctx.sampleRate)} Hz, base ${latencyMs(ctx.baseLatency)}, output ${latencyMs(ctx.outputLatency)})`)
     ctx.addEventListener('statechange', () => {
       addLog(`web-audio context state: ${ctx?.state ?? 'closed'}`)
     })
@@ -95,7 +102,9 @@ export function resumeAudioGain(): void {
     addLog(`web-audio resume requested (state ${context.state})`)
   }
   void context.resume()
-    .then(() => addLog(`web-audio context resumed (${context.state})`))
+    .then(() => {
+      addLog(`web-audio context resumed (${context.state}, base ${latencyMs(context.baseLatency)}, output ${latencyMs(context.outputLatency)})`)
+    })
     .catch((e) => addLog(`web-audio resume failed: ${e}`))
 }
 
