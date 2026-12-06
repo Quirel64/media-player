@@ -7,10 +7,12 @@
   The only supported way to attenuate an element on iOS is to route it through
   an AudioContext GainNode (createMediaElementSource -> GainNode -> destination).
   That has a permanent consequence: once an element is routed, its audio belongs
-  to the graph and cannot be sent back to the native path, so this is scoped to
-  iOS by default and stays behind a switch. If the graph ever misbehaves on a
-  device, the user can force element.volume with the Logs toggle or
-  ?audiogain=off and reload.
+  to the graph and cannot be sent back to the native path, so this stays behind
+  an explicit switch. STATUS 2026-12-06: OFF by default on iOS. Safari 27's
+  MediaElementAudioSourceNode has a tap bug ([WebKit 328316]) that replays audio
+  after seeks/resumes and can wedge/freeze the media pipeline on large files, so
+  per-track volume is desktop-only for now. `Gain: On` (or ?audiogain=on)
+  re-enables the route for experiments; `Gain: Off` is the clean native path.
 
   Read at element creation time; changing the mode needs a reload because a
   routed element cannot be un-routed.
@@ -48,7 +50,12 @@ export function setAudioGainMode(mode: AudioGainMode): void {
 /** Whether this boot should use a Web Audio gain node at all. */
 export function isAudioGainEnabled(): boolean {
   const mode = getAudioGainMode()
-  return mode === 'auto' ? isIOS() : mode === 'on'
+  // 2026-12-06: 'auto' no longer routes on iOS. Safari 27's
+  // MediaElementAudioSourceNode replays audio after a seek/resume (WebKit
+  // 328316) and can wedge the media pipeline on large files, so the safe
+  // default is the native path. Per-track volume on iOS is desktop-only until
+  // the WebKit fix ships; `Gain: On` remains the explicit experiment.
+  return mode === 'on'
 }
 
 let ctx: AudioContext | null = null
@@ -150,7 +157,7 @@ function installWindowHooks(el: HTMLAudioElement): void {
  */
 export function attachAudioGain(el: HTMLAudioElement): boolean {
   if (!isAudioGainEnabled()) {
-    if (isIOS()) addLog('audio routing: element.volume only — iOS ignores it, so per-track volume will not be audible (set Gain: On to test Web Audio)')
+    if (isIOS()) addLog('audio routing: native path — iOS per-track volume is off for now (WebKit tap bug / large-file freeze); Gain: On re-enables the experiment')
     return false
   }
   if (routedEl === el && source && gain) return true

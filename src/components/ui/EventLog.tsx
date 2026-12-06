@@ -116,7 +116,7 @@ export function EventLog() {
     const next: AudioGainMode = audioGain === 'auto' ? 'on' : audioGain === 'on' ? 'off' : 'auto'
     setAudioGainState(next)
     setAudioGainMode(next)
-    addLog(`audio gain routing → ${next} (reload to apply; this boot: ${isAudioGainEnabled() ? 'web-audio gain' : 'element.volume'})`)
+    addLog(`audio gain routing → ${next} (reload to apply; this boot: ${isAudioGainEnabled() ? 'web-audio gain' : 'element.volume'})${next === 'on' ? ' — EXPERIMENTAL: Safari 27 can replay/crackle after seeks and wedge on large files' : ''}`)
   }
 
   // WebKit 328316 experiment: a currentTime seek on the routed element can
@@ -175,7 +175,7 @@ export function EventLog() {
           <button
             onClick={cycleAudioGain}
             className={`rounded-md px-2.5 py-1 text-xs font-medium ${audioGain !== 'auto' ? 'bg-indigo-600 text-white hover:bg-indigo-500' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
-            title="Per-track volume engine. iOS ignores HTMLMediaElement.volume, so Auto routes playback through a Web Audio GainNode on iPhone/iPad and uses element.volume elsewhere. On/Off force the choice. The engine picks this when the audio element is created — reload after changing. Also settable with ?audiogain=on or ?audiogain=off."
+            title="Per-track volume engine. Auto uses the native element.volume path everywhere — iOS per-track volume is off for now because Safari 27's Web Audio tap can replay/crackle after seeks and wedge on large files (WebKit 328316). On forces the experimental Web Audio GainNode on iOS/iPad; Off forces native. The engine picks this when the audio element is created — reload after changing. Also ?audiogain=on|off."
           >
             Gain: {audioGain === 'auto' ? 'Auto' : audioGain === 'on' ? 'On' : 'Off'}
           </button>
