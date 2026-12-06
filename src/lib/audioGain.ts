@@ -56,11 +56,31 @@ let source: MediaElementAudioSourceNode | null = null
 let gain: GainNode | null = null
 let routedEl: HTMLAudioElement | null = null
 let currentGain = 1
+let ducked = false
 let windowHooksInstalled = false
 let lastResumeLogAt = 0
 
 const latencyMs = (v: number | undefined) =>
   typeof v === 'number' && v > 0 ? `${Math.round(v * 1000)} ms` : 'n/a'
+
+/**
+ * Move the graph level to `target` over `ms`. Ramps instead of assignment:
+ * a hard gain change on a running element is itself a discontinuity (the
+ * click at the edge of the click we are trying to remove).
+ */
+function scheduleGain(target: number, ms: number): void {
+  if (!gain || !ctx) return
+  const param = gain.gain
+  const now = ctx.currentTime
+  try {
+    param.cancelScheduledValues(now)
+    param.setValueAtTime(param.value, now)
+    if (ms <= 0) param.setValueAtTime(target, now)
+    else param.linearRampToValueAtTime(target, now + ms / 1000)
+  } catch {
+    try { param.value = target } catch { /* ignore */ }
+  }
+}
 
 function ensureContext(): AudioContext | null {
   if (ctx && ctx.state !== 'closed') return ctx
@@ -146,6 +166,7 @@ export function attachAudioGain(el: HTMLAudioElement): boolean {
     source = src
     gain = g
     routedEl = el
+    ducked = false
     // The element must stay at unity when the graph owns the level.
     try { el.volume = 1 } catch { /* ignore */ }
     installWindowHooks(el)
@@ -169,15 +190,39 @@ export function setElementVolume(el: HTMLAudioElement, value: number): void {
   const v = Math.max(0, Math.min(1, value))
   if (routedEl === el && gain) {
     currentGain = v
-    try { gain.gain.value = v } catch { /* ignore */ }
+    // While ducked, only remember the target: the activation that ducked owns
+    // the restore, and ramping up mid-swap would reintroduce the click.
+    if (!ducked) scheduleGain(v, 30)
     try { if (el.volume !== 1) el.volume = 1 } catch { /* ignore */ }
     return
   }
   try { el.volume = v } catch { /* ignore */ }
 }
 
+/**
+ * Mute the graph before a source discontinuity (src assignment, load()/reload,
+ * seek). Safari's routed element can click or crackle at the splice; a short
+ * ramp to zero makes the boundary inaudible. Pair with restoreAudioGain once
+ * the new source is playing. The caller should wait ~one ramp before swapping
+ * so the old audio is actually down at zero when the source changes.
+ */
+export function duckAudioGain(rampMs = 12): void {
+  if (!gain || !ctx || !routedEl) return
+  ducked = true
+  scheduleGain(0, rampMs)
+}
+
+/** Fade back to the user's chosen level after a duck. Safe if not ducked. */
+export function restoreAudioGain(rampMs = 60): void {
+  if (!ducked) return
+  ducked = false
+  if (!gain || !ctx) return
+  scheduleGain(currentGain, rampMs)
+}
+
 export function detachAudioGain(el?: HTMLAudioElement): void {
   if (el && routedEl && routedEl !== el) return
+  ducked = false
   if (routedEl) routedEl.removeEventListener('play', resumeAudioGain)
   try { source?.disconnect() } catch { /* ignore */ }
   try { gain?.disconnect() } catch { /* ignore */ }

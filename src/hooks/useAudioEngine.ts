@@ -8,7 +8,7 @@ import { addLog } from '../lib/logger'
 import { isVideoPausedMode, isVideoDelayedStart, isLockWarmCycle, getWarmCycleDelay, isSeekFlushEnabled } from '../lib/mediaFlags'
 import { createSilentWavUrl, describeSilentWav } from '../lib/silentAudio'
 import { getPlayingArtwork } from '../lib/artwork'
-import { attachAudioGain, detachAudioGain, disposeAudioGain, setElementVolume, resumeAudioGain, getAudioGainSummary, isAudioGainRouted } from '../lib/audioGain'
+import { attachAudioGain, detachAudioGain, disposeAudioGain, setElementVolume, resumeAudioGain, getAudioGainSummary, isAudioGainRouted, duckAudioGain, restoreAudioGain } from '../lib/audioGain'
 
 /*
   FINAL — Same-element source swap (Arena idea + your 0.0000001 tweak).
@@ -227,6 +227,10 @@ export function useAudioEngine() {
   // replay the file's start for ~1s. A fresh src load at the target resets the
   // tap (the paused→seek→unpause path already proves this via the anchor).
   const seekFlushTimerRef = useRef<number | null>(null)
+  // PlayBar can deliver the same seek through touchstart/touchend/click. Two
+  // identical commits reload/flush twice and double the audible splice, so an
+  // identical target inside this window is treated as the same gesture.
+  const lastSeekCommitRef = useRef<{ pos: number; at: number }>({ pos: -1, at: 0 })
   const cancelSeekFlush = useCallback(() => {
     if (seekFlushTimerRef.current !== null) {
       window.clearTimeout(seekFlushTimerRef.current)
@@ -541,7 +545,30 @@ export function useAudioEngine() {
         addLog(`activateSource ${kind} superseded before lock — skipping`)
         return
       }
-      return await activateSourceInner(kind, url, position)
+      // A routed element clicks/crackles when its src changes mid-audio (skip,
+      // track switch, seek-flush reload): the graph is spliced between two
+      // unrelated samples. Duck to zero before the swap and fade back in once
+      // the new source is actually playing. Anchor swaps are silent by design,
+      // so they neither need nor want the fade. The short wait lets the ramp
+      // reach zero while the OLD source is still the one sounding; a user
+      // gesture outlives it (the swap already awaits the mutex and the blob URL).
+      const media = mediaRef.current
+      const audibleSwap = kind === 'track' && isAudioGainRouted() && sourceKindRef.current === 'track' && !!media && !media.paused
+      if (audibleSwap) {
+        duckAudioGain()
+        await delay(18)
+      }
+      try {
+        // Re-check: the ramp wait above is long enough for a newer skip to
+        // bump the request id. Let the newer request do the swap.
+        if (myReq !== swapRequestRef.current) {
+          addLog(`activateSource ${kind} superseded during duck — skipping`)
+          return
+        }
+        return await activateSourceInner(kind, url, position)
+      } finally {
+        if (audibleSwap) restoreAudioGain()
+      }
     } finally {
       release()
     }
@@ -804,6 +831,16 @@ export function useAudioEngine() {
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('media-seek'))
     const trackDur = trackDurationRef.current || media.duration || time
     const clamped = Math.max(0, Math.min(time, trackDur))
+    // PlayBar's touch/click handlers can all commit the same position. Ignore
+    // an identical target arriving inside the same gesture window so the seek
+    // (and its flush reload) runs once, not twice.
+    const seekNow = performance.now()
+    const prevSeek = lastSeekCommitRef.current
+    if (prevSeek.at > 0 && seekNow - prevSeek.at < 150 && Math.abs(prevSeek.pos - clamped) < 0.05) {
+      addLog(`seek ${clamped.toFixed(2)}s duplicate ignored (${Math.round(seekNow - prevSeek.at)}ms after identical commit)`)
+      return
+    }
+    lastSeekCommitRef.current = { pos: clamped, at: seekNow }
     frozenPosRef.current = clamped; setCurrentTime(clamped)
     const srcMax = Number.isFinite(media.duration) ? Math.max(0, media.duration - 0.35) : clamped
     try { media.currentTime = Math.min(clamped, srcMax) } catch { /* ignore */ }
@@ -888,7 +925,11 @@ export function useAudioEngine() {
     }
     // Seek media element to 0 so onTimeUpdate updates frozenPosRef to 0 (not stale position)
     const m = mediaRef.current
-    if (m && !m.paused) { try { m.currentTime = 0 } catch {} }
+    // Never do this on a Web Audio-routed element: WebKit 328316 replays the
+    // new position for ~1s after a currentTime write, so this "reset" audibly
+    // replays the OLD track's start before the swap (the skip stutter). The
+    // refs/state above already reset; the fresh load starts at 0 anyway.
+    if (m && !m.paused && !isAudioGainRouted()) { try { m.currentTime = 0 } catch {} }
     const { queue: q } = usePlayerStore.getState()
     const track = q[idx]; if (!track) return
     // Round 15: hidden stand-down — with 2+ consecutive swap failures while
