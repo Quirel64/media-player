@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import type { Track } from '../../lib/types'
 import { resolveMenuStyle } from '../../lib/menuStyle'
-import { isAudioGainEnabled, isAudioGainRouted } from '../../lib/audioGain'
 import { addLog } from '../../lib/logger'
 import { usePlayerStore } from '../../stores/playerStore'
 import { showError } from './Toast'
@@ -222,14 +221,9 @@ export function TrackContextMenu({ track, anchor, onClose, onUpdateTrack }: Trac
     } else if (action === 'weight') {
       setWeight(track.shuffleWeight ?? 1)
     } else if (action === 'volume') {
-      // Device diagnostics: which output path owns this level right now.
+      // Per-track volume is applied with element.volume, which iOS ignores.
       const level = Math.round((trackVolumes[track.id] ?? 1) * 100)
-      const route = isAudioGainRouted()
-        ? 'web-audio gain'
-        : isAudioGainEnabled()
-          ? 'element.volume (routing failed — check logs)'
-          : 'element.volume'
-      addLog(`track volume editor: ${level}% on ${track.name} (${route})`)
+      addLog(`track volume editor: ${level}% on ${track.name} (element.volume; desktop only)`)
     }
     setView(action)
   }
@@ -352,7 +346,7 @@ export function TrackContextMenu({ track, anchor, onClose, onUpdateTrack }: Trac
             style={{ margin: '6px 0' }}
             aria-label="Track volume"
           />
-          <p style={HINT}>Multiplies the player volume for this file. 100% is normal; lower values make it quieter.</p>
+          <p style={HINT}>Multiplies the player volume for this file. 100% is normal; lower values make it quieter. Desktop only — iPhone/iPad ignore in-app volume, so use the device buttons there.</p>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button type="button" onClick={() => setTrackVolume(track.id, 1)} style={GHOST_BUTTON}>Reset</button>
             <button type="button" onClick={onClose} style={{ ...PRIMARY_BUTTON, flex: 1 }}>Done</button>

@@ -183,25 +183,3 @@ export function setWarmCycleDelay(ms: number): void {
   try { localStorage.setItem(WARM_DELAY_KEY, String(ms)) } catch { /* ignore */ }
   addLog(`flag lock-warm-cycle-delay → ${ms}ms (next lock uses the new gap)`)
 }
-
-// Experiment 8 (2026-12-05): WebKit 328316 seek-tap flush. Safari 27's
-// MediaElementAudioSourceNode can replay the file's start for ~1s after a
-// currentTime change on the playing element. A fresh src load at the target
-// position resets the tap (the paused→seek→unpause path already does this via
-// the silent anchor). ON = after a seek settles, reload the track at the new
-// position; OFF keeps the plain currentTime seek. URL: ?seekflush=reload|off.
-const SEEK_FLUSH_KEY = 'seek-flush-mode'
-export function isSeekFlushEnabled(): boolean {
-  try {
-    const fromUrl = new URLSearchParams(window.location.search).get('seekflush')
-    if (fromUrl === 'reload') return true
-    if (fromUrl === 'off') return false
-  } catch { /* ignore */ }
-  try { return localStorage.getItem(SEEK_FLUSH_KEY) === 'reload' } catch { /* ignore */ }
-  return false
-}
-
-export function setSeekFlushEnabled(on: boolean): void {
-  try { localStorage.setItem(SEEK_FLUSH_KEY, on ? 'reload' : 'off') } catch { /* ignore */ }
-  addLog(`flag seek-flush-mode → ${on ? 'reload' : 'off'} (reload the track at the seek target to reset the WebKit audio tap)`)
-}

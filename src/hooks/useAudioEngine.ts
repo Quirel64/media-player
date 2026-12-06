@@ -5,10 +5,10 @@ import { queueKey } from '../lib/queue'
 import { getTrackFileURL, getCachedTrackUrlSync, isCachedTrackUrl, setActiveTrackUrl } from '../lib/idb'
 import { showError } from '../components/ui/Toast'
 import { addLog } from '../lib/logger'
-import { isVideoPausedMode, isVideoDelayedStart, isLockWarmCycle, getWarmCycleDelay, isSeekFlushEnabled } from '../lib/mediaFlags'
+import { isVideoPausedMode, isVideoDelayedStart, isLockWarmCycle, getWarmCycleDelay } from '../lib/mediaFlags'
 import { createSilentWavUrl, describeSilentWav } from '../lib/silentAudio'
 import { getPlayingArtwork } from '../lib/artwork'
-import { attachAudioGain, detachAudioGain, disposeAudioGain, setElementVolume, resumeAudioGain, getAudioGainSummary, isAudioGainRouted, duckAudioGain, restoreAudioGain } from '../lib/audioGain'
+import { setElementVolume } from '../lib/elementVolume'
 
 /*
   FINAL — Same-element source swap (Arena idea + your 0.0000001 tweak).
@@ -223,20 +223,10 @@ export function useAudioEngine() {
   const sourceKindRef = useRef<SourceKind>('track')
   const ownerRef = useRef<'idle' | 'track' | 'anchor' | 'frozen'>('idle')
   const pendingAnchorPosRef = useRef<number | null>(null)
-  // WebKit 328316 workaround: a currentTime change on the playing element can
-  // replay the file's start for ~1s. A fresh src load at the target resets the
-  // tap (the paused→seek→unpause path already proves this via the anchor).
-  const seekFlushTimerRef = useRef<number | null>(null)
   // PlayBar can deliver the same seek through touchstart/touchend/click. Two
-  // identical commits reload/flush twice and double the audible splice, so an
-  // identical target inside this window is treated as the same gesture.
+  // identical commits double the work and the audible splice, so an identical
+  // target inside this window is treated as the same gesture.
   const lastSeekCommitRef = useRef<{ pos: number; at: number }>({ pos: -1, at: 0 })
-  const cancelSeekFlush = useCallback(() => {
-    if (seekFlushTimerRef.current !== null) {
-      window.clearTimeout(seekFlushTimerRef.current)
-      seekFlushTimerRef.current = null
-    }
-  }, [])
 
   const { currentTrackIndex, queue, volume, isMuted, trackVolumes, setPlaying, setCurrentTime, setDuration, setCurrentTrackIndex } = usePlayerStore()
   const currentTrack = queue[currentTrackIndex]
@@ -379,8 +369,6 @@ export function useAudioEngine() {
   const activateSourceInner = useCallback(async (kind: SourceKind, url: string, position: number) => {
     const media = mediaRef.current
     if (!media || !url) throw new Error('media or source missing')
-    // Any real activation supersedes a pending seek-flush reload.
-    cancelSeekFlush()
     const token = ++transitionTokenRef.current
     sourceKindRef.current = kind
     setOwner('idle')
@@ -531,9 +519,8 @@ export function useAudioEngine() {
     // 120ms/500ms re-publish timers are retired — on 27.2 extra
     // playbackState/positionState churn feeds the mismatch loops (round-8
     // finding), and arena publishes exactly once with clean results.
-    const gain = isAudioGainRouted() ? getAudioGainSummary() : null
-    addLog(`${kind} source active on permanent element @ ${media.currentTime.toFixed(2)}s${isVideoTrack && kind==='track' ? (v && !v.paused ? ' +video playing' : ' +video paused') : ''} owner=${kind}${gain ? ` web-audio ${gain}` : ''}`)
-  }, [setOwner, setPlaying, maybePlayVideo, cancelSeekFlush])
+    addLog(`${kind} source active on permanent element @ ${media.currentTime.toFixed(2)}s${isVideoTrack && kind==='track' ? (v && !v.paused ? ' +video playing' : ' +video paused') : ''} owner=${kind}`)
+  }, [setOwner, setPlaying, maybePlayVideo])
 
   const activateSource = useCallback(async (kind: SourceKind, url: string, position: number) => {
     // Last-wins + serialized: a newer request may arrive while an older one
@@ -545,39 +532,13 @@ export function useAudioEngine() {
         addLog(`activateSource ${kind} superseded before lock — skipping`)
         return
       }
-      // A routed element clicks/crackles when its src changes mid-audio (skip,
-      // track switch, seek-flush reload): the graph is spliced between two
-      // unrelated samples. Duck to zero before the swap and fade back in once
-      // the new source is actually playing. Anchor swaps are silent by design,
-      // so they neither need nor want the fade. The short wait lets the ramp
-      // reach zero while the OLD source is still the one sounding; a user
-      // gesture outlives it (the swap already awaits the mutex and the blob URL).
-      const media = mediaRef.current
-      const audibleSwap = kind === 'track' && isAudioGainRouted() && sourceKindRef.current === 'track' && !!media && !media.paused
-      if (audibleSwap) {
-        duckAudioGain()
-        await delay(18)
-      }
-      try {
-        // Re-check: the ramp wait above is long enough for a newer skip to
-        // bump the request id. Let the newer request do the swap.
-        if (myReq !== swapRequestRef.current) {
-          addLog(`activateSource ${kind} superseded during duck — skipping`)
-          return
-        }
-        return await activateSourceInner(kind, url, position)
-      } finally {
-        if (audibleSwap) restoreAudioGain()
-      }
+      return await activateSourceInner(kind, url, position)
     } finally {
       release()
     }
   }, [activateSourceInner, lockSwap])
 
   const play = useCallback(async () => {
-    // Called from the tap/lock-screen gesture stack: the only reliable moment
-    // to start an iOS AudioContext.
-    resumeAudioGain()
     const state = usePlayerStore.getState()
     const track = state.queue[state.currentTrackIndex] ?? currentTrack
     const media = mediaRef.current
@@ -688,7 +649,6 @@ export function useAudioEngine() {
   const pause = useCallback(async () => {
     const media = mediaRef.current
     if (!media) return
-    cancelSeekFlush()
     playIntentRef.current = false
     if (sourceKindRef.current === 'anchor' || pendingAnchorPosRef.current !== null) {
       // Round 22: echo-aware resume gate. This branch serves the legit
@@ -743,7 +703,7 @@ export function useAudioEngine() {
       addLog(`track → placeholder swap @ ${pos.toFixed(2)}s`)
     } catch (e) { setOwner('idle'); addLog(`placeholder swap failed: ${e}`) }
     finally { transitionRef.current = false; flushQueued() }
-  }, [activateSource, ensureAnchor, flushQueued, play, setOwner, setPlaying, setCurrentTime, cancelSeekFlush])
+  }, [activateSource, ensureAnchor, flushQueued, play, setOwner, setPlaying, setCurrentTime])
 
   commandRunnerRef.current = (c) => { if (c === 'play') void play(); else void pause() }
   // In-app ⏯ routes on the REAL playing state, not owner: after a manual
@@ -833,7 +793,7 @@ export function useAudioEngine() {
     const clamped = Math.max(0, Math.min(time, trackDur))
     // PlayBar's touch/click handlers can all commit the same position. Ignore
     // an identical target arriving inside the same gesture window so the seek
-    // (and its flush reload) runs once, not twice.
+    // runs once, not twice.
     const seekNow = performance.now()
     const prevSeek = lastSeekCommitRef.current
     if (prevSeek.at > 0 && seekNow - prevSeek.at < 150 && Math.abs(prevSeek.pos - clamped) < 0.05) {
@@ -846,31 +806,8 @@ export function useAudioEngine() {
     try { media.currentTime = Math.min(clamped, srcMax) } catch { /* ignore */ }
     const v = videoRef.current; if (v?.src) try { v.currentTime = clamped } catch {}
     publishPosition(trackDur, clamped, sourceKindRef.current === 'track' ? 1 : media.playbackRate || HOLD_RATE)
-    const gain = isAudioGainRouted() ? getAudioGainSummary() : null
-    addLog(`seek ${clamped.toFixed(2)}s (source=${sourceKindRef.current}${gain ? `, web-audio ${gain}` : ''})`)
-    // WebKit 328316: a currentTime change on the playing routed element can
-    // replay the file's start for ~1s. Once the seek settles, reload the track
-    // at the target so the tap starts on a fresh item. Debounced so a scrub
-    // drag only reloads after the user stops moving; paused seeks already hit
-    // the silent anchor, and the resume path loads the track fresh.
-    if (isSeekFlushEnabled() && isAudioGainRouted() && sourceKindRef.current === 'track' && !media.paused) {
-      cancelSeekFlush()
-      const url = blobUrlRef.current
-      if (url) {
-        seekFlushTimerRef.current = window.setTimeout(() => {
-          seekFlushTimerRef.current = null
-          const m = mediaRef.current
-          if (!m || m.paused || sourceKindRef.current !== 'track' || blobUrlRef.current !== url) return
-          const pos = frozenPosRef.current
-          addLog(`seek flush: fresh track load @ ${pos.toFixed(2)}s (web-audio tap reset)`)
-          // The reload's load() may emit a pause event; stamp it as OUR pause so
-          // the external-interruption detector does not arm the echo gate.
-          lastOwnPauseAtRef.current = performance.now()
-          void activateSource('track', url, pos).catch((e) => addLog(`seek flush failed: ${e}`))
-        }, 350)
-      }
-    }
-  }, [activateSource, cancelSeekFlush, setCurrentTime])
+    addLog(`seek ${clamped.toFixed(2)}s (source=${sourceKindRef.current})`)
+  }, [setCurrentTime])
   const seekRelative = useCallback((d: number) => seek(frozenPosRef.current + d), [seek])
   void seekRelative
 
@@ -925,11 +862,7 @@ export function useAudioEngine() {
     }
     // Seek media element to 0 so onTimeUpdate updates frozenPosRef to 0 (not stale position)
     const m = mediaRef.current
-    // Never do this on a Web Audio-routed element: WebKit 328316 replays the
-    // new position for ~1s after a currentTime write, so this "reset" audibly
-    // replays the OLD track's start before the swap (the skip stutter). The
-    // refs/state above already reset; the fresh load starts at 0 anyway.
-    if (m && !m.paused && !isAudioGainRouted()) { try { m.currentTime = 0 } catch {} }
+    if (m && !m.paused) { try { m.currentTime = 0 } catch {} }
     const { queue: q } = usePlayerStore.getState()
     const track = q[idx]; if (!track) return
     // Round 15: hidden stand-down — with 2+ consecutive swap failures while
@@ -1197,9 +1130,6 @@ export function useAudioEngine() {
     const media = document.createElement('audio')
     media.preload = 'auto'; media.controls = true; media.setAttribute('playsinline','true'); media.setAttribute('webkit-playsinline','true'); media.setAttribute('x-webkit-airplay','allow'); (media as unknown as { dataset: Record<string,string> }).dataset.sessionOwner='permanent'
     hideOffscreen(media); document.body.appendChild(media)
-    // Must happen before the first src: routing an element later is allowed,
-    // but attaching while it is already playing is more fragile on iOS.
-    attachAudioGain(media)
     try {
       const st = usePlayerStore.getState()
       setElementVolume(media, effectiveVolume(st, st.queue[st.currentTrackIndex]?.id))
@@ -1385,7 +1315,6 @@ export function useAudioEngine() {
     try {
       if (old) {
         try { old.pause() } catch { /* ignore */ }
-        detachAudioGain(old)
         old.removeAttribute('src')
         try { old.load() } catch { /* ignore */ }
         old.remove()
@@ -1426,12 +1355,10 @@ export function useAudioEngine() {
     wireMediaElement(media)
     setAudioSessionType(); addLog('permanent audio element ready (same-element handoff)')
     return () => {
-      cancelSeekFlush()
       transitionTokenRef.current+=1; media.pause(); media.removeAttribute('src'); media.load(); media.remove(); mediaRef.current=null
-      disposeAudioGain()
       if (anchorUrlRef.current) URL.revokeObjectURL(anchorUrlRef.current); if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current)
     }
-  }, [makeMediaElement, wireMediaElement, cancelSeekFlush])
+  }, [makeMediaElement, wireMediaElement])
 
   // Re-attach video only on a REAL track change (queueKey + type), not on every
   // queue array identity change: live-append/reorder creates a new array for the
@@ -1449,9 +1376,8 @@ export function useAudioEngine() {
 
   useEffect(() => {
     const onVis = () => {
-      const gain = isAudioGainRouted() ? getAudioGainSummary() : null
       const visMedia = mediaRef.current
-      addLog(`visibility -> ${document.visibilityState} owner=${ownerRef.current} kind=${sourceKindRef.current} pending=${pendingAnchorPosRef.current} lock=${getLockPlaybackState(sourceKindRef.current as 'track'|'anchor')} pos=${visMedia ? visMedia.currentTime.toFixed(2) : 'n/a'} ${visMedia ? (visMedia.paused ? 'paused' : 'playing') : ''}${gain ? ` web-audio ${gain}` : ''}`)
+      addLog(`visibility -> ${document.visibilityState} owner=${ownerRef.current} kind=${sourceKindRef.current} pending=${pendingAnchorPosRef.current} lock=${getLockPlaybackState(sourceKindRef.current as 'track'|'anchor')} pos=${visMedia ? visMedia.currentTime.toFixed(2) : 'n/a'} ${visMedia ? (visMedia.paused ? 'paused' : 'playing') : ''}`)
       if (document.visibilityState==='hidden') {
         // Pending in-app pause: do real anchor swap while hidden (hidden-created anchor shows > correctly)
         if (pendingAnchorPosRef.current !== null) {
