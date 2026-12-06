@@ -1032,8 +1032,15 @@ export function useAudioEngine() {
     const instanceId = queueKey(track)
     // Every tap is fresh — always reset time/duration even for same fileName dupes
     setCurrentTime(0); setDuration(0); trackDurationRef.current = 0
-    // If media element already has the same src, onLoadedMetadata won't re-fire, so read duration directly
-    if (el && Number.isFinite(el.duration) && el.duration > 0) {
+    // Use the NEW track's stored duration when known. Reading el.duration here
+    // is only valid when the element already holds this exact src; on a track
+    // change it still reports the PREVIOUS track's length, which then rides the
+    // lock-screen timeline into the new track (new name + old duration).
+    const storedDur = Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0
+    if (storedDur > 0) {
+      trackDurationRef.current = storedDur
+      setDuration(storedDur)
+    } else if (el && el.src === url && Number.isFinite(el.duration) && el.duration > 0) {
       trackDurationRef.current = el.duration
       setDuration(el.duration)
     }
